@@ -1,0 +1,381 @@
+import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from '../types/leave';
+import { roundLeave, sortEmployeesAlphabetically } from './leaveCalculator';
+
+export const PRIMARY_ADMIN_EMAIL = 'christiansuico678@gmail.com';
+export const ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const MAX_ID_LENGTH = 128;
+export const MAX_NUMERIC_VALUE = 100000;
+
+export const BLUEPRINT_LIMITS = {
+  user: {
+    displayNameMax: 120,
+    emailMax: 254,
+    photoURLMax: 500,
+  },
+  admin: {
+    displayNameMax: 120,
+    emailMax: 254,
+  },
+  employee: {
+    cardNumberMax: 40,
+    nameMax: 160,
+    emailMax: 254,
+    positionMax: 160,
+    employmentStatusMax: 80,
+    civilStatusMax: 60,
+    entranceToDutyMax: 80,
+    directorateOfficeMax: 120,
+  },
+  entry: {
+    yearMin: 4,
+    yearMax: 10,
+    periodMax: 30,
+    particularsMax: 200,
+  },
+} as const;
+
+export interface EmployeeInputPayload {
+  cardNumber: string;
+  name: string;
+  employeeEmail?: string;
+  position: string;
+  employmentStatus: string;
+  civilStatus: string;
+  entranceToDuty: string;
+  directorateOffice: string;
+  initialVlBalance: number;
+  initialSlBalance: number;
+}
+
+export interface EntryInputPayload {
+  year: string;
+  period: string;
+  particulars: string;
+  vl: { earned: number; deduction: number };
+  sl: { earned: number; deduction: number };
+}
+
+export function normalizeEmail(email: string | null | undefined): string {
+  return (email ?? '').trim().toLowerCase().slice(0, BLUEPRINT_LIMITS.user.emailMax);
+}
+
+export function isPrimaryAdminEmail(email: string | null | undefined): boolean {
+  return normalizeEmail(email) === PRIMARY_ADMIN_EMAIL;
+}
+
+export function emailToAdminDocId(email: string): string {
+  return normalizeEmail(email)
+    .replace(/_/g, '_u_')
+    .replace(/-/g, '_h_')
+    .replace(/@/g, '_a_')
+    .replace(/\./g, '_d_')
+    .replace(/\+/g, '_p_')
+    .replace(/[^a-zA-Z0-9_\-]/g, '_');
+}
+
+export function isValidEmailAddress(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  return (
+    normalized.length >= 3 &&
+    normalized.length <= BLUEPRINT_LIMITS.user.emailMax &&
+    EMAIL_PATTERN.test(normalized) &&
+    isValidFirestoreId(emailToAdminDocId(normalized))
+  );
+}
+
+export function isValidFirestoreId(id: string): boolean {
+  return typeof id === 'string' && id.length >= 1 && id.length <= MAX_ID_LENGTH && ID_PATTERN.test(id);
+}
+
+export function sanitizeFirestoreId(rawId: string, fallbackPrefix = 'doc'): string {
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, MAX_ID_LENGTH);
+  if (cleaned.length >= 1 && ID_PATTERN.test(cleaned)) {
+    return cleaned;
+  }
+  const suffix = Math.random().toString(36).slice(2, 10);
+  return `${fallbackPrefix}-${Date.now()}-${suffix}`.slice(0, MAX_ID_LENGTH);
+}
+
+export function clampBoundedString(value: string | null | undefined, maxLen: number): string {
+  return (value ?? '').trim().slice(0, maxLen);
+}
+
+export function clampNonNegativeLeaveNumber(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  const rounded = roundLeave(value);
+  return rounded > MAX_NUMERIC_VALUE ? MAX_NUMERIC_VALUE : rounded;
+}
+
+export function resolveUserAccessRole(params: {
+  email: string | null | undefined;
+  hasAdminDoc: boolean;
+  matchedEmployeesCount: number;
+}): UserAccessRole {
+  if (isPrimaryAdminEmail(params.email) || params.hasAdminDoc) {
+    return 'admin';
+  }
+  if (params.matchedEmployeesCount > 0) {
+    return 'employee';
+  }
+  return 'unauthorized';
+}
+
+export function buildUserAccountFields(input: {
+  uid: string;
+  displayName?: string | null;
+  email?: string | null;
+  photoURL?: string | null;
+}) {
+  const email = normalizeEmail(input.email);
+  const emailLocalPart = email.includes('@') ? email.split('@')[0] : '';
+  const rawName = clampBoundedString(input.displayName, BLUEPRINT_LIMITS.user.displayNameMax);
+  const displayName = (rawName || emailLocalPart || 'NFA User').slice(
+    0,
+    BLUEPRINT_LIMITS.user.displayNameMax,
+  );
+  const photoURL = clampBoundedString(input.photoURL, BLUEPRINT_LIMITS.user.photoURLMax);
+
+  return {
+    uid: sanitizeFirestoreId(input.uid, 'user'),
+    displayName,
+    email: email.length >= 3 ? email : 'user@example.com',
+    photoURL,
+  };
+}
+
+export function buildAdminCreateFields(input: {
+  email: string;
+  displayName?: string | null;
+  addedByUid: string;
+  addedByEmail: string;
+}) {
+  const normalizedEmail = normalizeEmail(input.email);
+  return {
+    email: normalizedEmail,
+    displayName: clampBoundedString(input.displayName, BLUEPRINT_LIMITS.admin.displayNameMax),
+    addedByUid: sanitizeFirestoreId(input.addedByUid, 'admin'),
+    addedByEmail: normalizeEmail(input.addedByEmail) || PRIMARY_ADMIN_EMAIL,
+  };
+}
+
+export function buildEmployeeUpdateFields(adminUid: string, data: EmployeeInputPayload) {
+  const name = clampBoundedString(data.name, BLUEPRINT_LIMITS.employee.nameMax) || 'Unnamed Employee';
+  const position =
+    clampBoundedString(data.position, BLUEPRINT_LIMITS.employee.positionMax) || 'Staff';
+  const rawEmail = normalizeEmail(data.employeeEmail);
+  const employeeEmail = rawEmail && EMAIL_PATTERN.test(rawEmail) ? rawEmail : '';
+
+  return {
+    cardNumber: clampBoundedString(data.cardNumber, BLUEPRINT_LIMITS.employee.cardNumberMax),
+    name,
+    employeeEmail,
+    position,
+    employmentStatus: clampBoundedString(
+      data.employmentStatus,
+      BLUEPRINT_LIMITS.employee.employmentStatusMax,
+    ),
+    civilStatus: clampBoundedString(data.civilStatus, BLUEPRINT_LIMITS.employee.civilStatusMax),
+    entranceToDuty: clampBoundedString(
+      data.entranceToDuty,
+      BLUEPRINT_LIMITS.employee.entranceToDutyMax,
+    ),
+    directorateOffice: clampBoundedString(
+      data.directorateOffice,
+      BLUEPRINT_LIMITS.employee.directorateOfficeMax,
+    ),
+    initialVlBalance: clampNonNegativeLeaveNumber(data.initialVlBalance),
+    initialSlBalance: clampNonNegativeLeaveNumber(data.initialSlBalance),
+    updatedByUid: sanitizeFirestoreId(adminUid, 'admin'),
+  };
+}
+
+export function buildEmployeeCreateFields(adminUid: string, data: EmployeeInputPayload) {
+  const uid = sanitizeFirestoreId(adminUid, 'admin');
+  return {
+    ...buildEmployeeUpdateFields(uid, data),
+    createdByUid: uid,
+  };
+}
+
+export function buildLeaveEntryUpdateFields(adminUid: string, entry: EntryInputPayload) {
+  const rawYear = clampBoundedString(entry.year, BLUEPRINT_LIMITS.entry.yearMax);
+  const year = rawYear.length >= BLUEPRINT_LIMITS.entry.yearMin ? rawYear : String(new Date().getFullYear());
+  const period = clampBoundedString(entry.period, BLUEPRINT_LIMITS.entry.periodMax) || '01/01';
+
+  return {
+    year,
+    period,
+    particulars: clampBoundedString(entry.particulars, BLUEPRINT_LIMITS.entry.particularsMax),
+    vlEarned: clampNonNegativeLeaveNumber(entry.vl.earned),
+    vlDeduction: clampNonNegativeLeaveNumber(entry.vl.deduction),
+    slEarned: clampNonNegativeLeaveNumber(entry.sl.earned),
+    slDeduction: clampNonNegativeLeaveNumber(entry.sl.deduction),
+    updatedByUid: sanitizeFirestoreId(adminUid, 'admin'),
+  };
+}
+
+export function buildLeaveEntryCreateFields(
+  adminUid: string,
+  employeeId: string,
+  entry: EntryInputPayload,
+) {
+  const uid = sanitizeFirestoreId(adminUid, 'admin');
+  return {
+    employeeId: sanitizeFirestoreId(employeeId, 'emp'),
+    ...buildLeaveEntryUpdateFields(uid, entry),
+    createdByUid: uid,
+  };
+}
+
+export function toIsoString(rawTimestamp: unknown): string {
+  if (typeof rawTimestamp === 'string' && rawTimestamp.trim()) {
+    return rawTimestamp;
+  }
+  if (
+    rawTimestamp &&
+    typeof rawTimestamp === 'object' &&
+    'toDate' in rawTimestamp &&
+    typeof (rawTimestamp as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (rawTimestamp as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (rawTimestamp instanceof Date) {
+    return rawTimestamp.toISOString();
+  }
+  return new Date(0).toISOString();
+}
+
+function parsePeriodSortScore(period: string): number {
+  const match = period.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})/);
+  if (!match) return Number.MAX_SAFE_INTEGER;
+  const month = Number.parseInt(match[1], 10);
+  const day = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(month) || !Number.isFinite(day)) return Number.MAX_SAFE_INTEGER;
+  return month * 100 + day;
+}
+
+export function sortLeaveEntriesChronologically(entries: LeaveEntry[]): LeaveEntry[] {
+  return [...entries].sort((a, b) => {
+    const timeA = Date.parse(a.createdAt);
+    const timeB = Date.parse(b.createdAt);
+    const validA = Number.isFinite(timeA) ? timeA : 0;
+    const validB = Number.isFinite(timeB) ? timeB : 0;
+
+    if (Math.abs(validA - validB) > 1000) {
+      return validA - validB;
+    }
+
+    const yearA = Number.parseInt(a.year, 10);
+    const yearB = Number.parseInt(b.year, 10);
+    if (Number.isFinite(yearA) && Number.isFinite(yearB) && yearA !== yearB) {
+      return yearA - yearB;
+    }
+
+    const periodScoreA = parsePeriodSortScore(a.period);
+    const periodScoreB = parsePeriodSortScore(b.period);
+    if (periodScoreA !== periodScoreB) {
+      return periodScoreA - periodScoreB;
+    }
+
+    if (validA !== validB) {
+      return validA - validB;
+    }
+
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export interface StoredEmployeeDocData {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export interface StoredEntryDocData {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export interface StoredAdminDocData {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export function mapStoredDocsToEmployees(
+  employeeDocs: StoredEmployeeDocData[],
+  entriesByEmployeeId: Record<string, StoredEntryDocData[]>,
+): Employee[] {
+  const mapped: Employee[] = employeeDocs.map(({ id, data }) => {
+    const rawEntries = entriesByEmployeeId[id] ?? [];
+    const entries: LeaveEntry[] = rawEntries.map(({ id: entryId, data: entryData }) => ({
+      id: entryId,
+      year: String(entryData.year ?? ''),
+      period: String(entryData.period ?? ''),
+      particulars: String(entryData.particulars ?? ''),
+      vl: {
+        earned: clampNonNegativeLeaveNumber(Number(entryData.vlEarned ?? 0)),
+        deduction: clampNonNegativeLeaveNumber(Number(entryData.vlDeduction ?? 0)),
+      },
+      sl: {
+        earned: clampNonNegativeLeaveNumber(Number(entryData.slEarned ?? 0)),
+        deduction: clampNonNegativeLeaveNumber(Number(entryData.slDeduction ?? 0)),
+      },
+      createdAt: toIsoString(entryData.createdAt),
+    }));
+
+    return {
+      id,
+      cardNumber: String(data.cardNumber ?? ''),
+      name: String(data.name ?? ''),
+      employeeEmail: normalizeEmail(
+        typeof data.employeeEmail === 'string' ? data.employeeEmail : '',
+      ),
+      position: String(data.position ?? ''),
+      employmentStatus: String(data.employmentStatus ?? ''),
+      civilStatus: String(data.civilStatus ?? ''),
+      entranceToDuty: String(data.entranceToDuty ?? ''),
+      directorateOffice: String(data.directorateOffice ?? ''),
+      initialVlBalance: clampNonNegativeLeaveNumber(Number(data.initialVlBalance ?? 0)),
+      initialSlBalance: clampNonNegativeLeaveNumber(Number(data.initialSlBalance ?? 0)),
+      entries: sortLeaveEntriesChronologically(entries),
+      createdAt: toIsoString(data.createdAt),
+    };
+  });
+
+  return sortEmployeesAlphabetically(mapped);
+}
+
+export function mapStoredDocsToAdmins(adminDocs: StoredAdminDocData[]): AdminRecord[] {
+  const byEmail = new Map<string, AdminRecord>();
+
+  for (const { id, data } of adminDocs) {
+    const email = normalizeEmail(typeof data.email === 'string' ? data.email : '');
+    if (!email) continue;
+    byEmail.set(email, {
+      id,
+      email,
+      displayName: String(data.displayName ?? ''),
+      addedByUid: String(data.addedByUid ?? ''),
+      addedByEmail: normalizeEmail(typeof data.addedByEmail === 'string' ? data.addedByEmail : ''),
+      isPrimary: isPrimaryAdminEmail(email),
+      createdAt: toIsoString(data.createdAt),
+    });
+  }
+
+  if (!byEmail.has(PRIMARY_ADMIN_EMAIL)) {
+    byEmail.set(PRIMARY_ADMIN_EMAIL, {
+      id: emailToAdminDocId(PRIMARY_ADMIN_EMAIL),
+      email: PRIMARY_ADMIN_EMAIL,
+      displayName: 'Primary Admin',
+      addedByUid: 'system',
+      addedByEmail: PRIMARY_ADMIN_EMAIL,
+      isPrimary: true,
+      createdAt: new Date(0).toISOString(),
+    });
+  }
+
+  return Array.from(byEmail.values()).sort((a, b) => {
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    return a.email.localeCompare(b.email);
+  });
+}

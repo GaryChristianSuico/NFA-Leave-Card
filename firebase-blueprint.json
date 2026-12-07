@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account record automatically created and synced on Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name from Google profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified personal email address of the signed-in user."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional profile avatar URL from Google Auth."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account record was first created."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent sign-in."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "lastLoginAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Allowlisted administrator granted full read/write and admin-management permissions.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercased Google email address of the administrator."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional display label for the administrator."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who added this record."
+        },
+        "addedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Email of the admin who added this record."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin record was last updated."
+        }
+      },
+      "required": ["email", "displayName", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
+    },
+    "EmployeeCard": {
+      "title": "EmployeeCard",
+      "description": "NFA Employee Leave Card header profile, optional linked employee email for read-only access, and opening balances.",
+      "type": "object",
+      "properties": {
+        "cardNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Leave card reference number."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Employee full name (LAST, FIRST M.)."
+        },
+        "employeeEmail": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Optional lowercased Google email allowing this employee read-only access to their own leave card."
+        },
+        "position": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Employee job position/title."
+        },
+        "employmentStatus": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Employment status such as Permanent or Casual."
+        },
+        "civilStatus": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Civil status of the employee."
+        },
+        "entranceToDuty": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Date of entrance to duty."
+        },
+        "directorateOffice": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Assigned directorate or regional/provincial office."
+        },
+        "initialVlBalance": {
+          "type": "number",
+          "description": "Opening Vacation Leave balance brought forward."
+        },
+        "initialSlBalance": {
+          "type": "number",
+          "description": "Opening Sick Leave balance brought forward."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who created this employee card."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who last updated this employee card."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the employee card was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the employee card was last updated."
+        }
+      },
+      "required": [
+        "cardNumber",
+        "name",
+        "employeeEmail",
+        "position",
+        "employmentStatus",
+        "civilStatus",
+        "entranceToDuty",
+        "directorateOffice",
+        "initialVlBalance",
+        "initialSlBalance",
+        "createdByUid",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaveEntryRecord": {
+      "title": "LeaveEntryRecord",
+      "description": "Individual leave ledger row belonging to an EmployeeCard.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the parent EmployeeCard document."
+        },
+        "year": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "description": "Calendar year of the leave entry."
+        },
+        "period": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Period (MM/DD) label for the ledger row."
+        },
+        "particulars": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Leave type / particulars summary."
+        },
+        "vlEarned": {
+          "type": "number",
+          "description": "Vacation Leave credits earned."
+        },
+        "vlDeduction": {
+          "type": "number",
+          "description": "Vacation Leave absence/undertime deduction with pay."
+        },
+        "slEarned": {
+          "type": "number",
+          "description": "Sick Leave credits earned."
+        },
+        "slDeduction": {
+          "type": "number",
+          "description": "Sick Leave absence/undertime deduction with pay."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who created this leave entry."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who last updated this leave entry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leave entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leave entry was last updated."
+        }
+      },
+      "required": [
+        "employeeId",
+        "year",
+        "period",
+        "particulars",
+        "vlEarned",
+        "vlDeduction",
+        "slEarned",
+        "slDeduction",
+        "createdByUid",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account profiles automatically created upon Google Sign-In."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Allowlisted administrators keyed by deterministic email doc ID."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/EmployeeCard" },
+      "description": "Shared NFA Employee Leave Cards managed by admins and readable in read-only mode by the linked employee."
+    },
+    "/employees/{employeeId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaveEntryRecord" },
+      "description": "Subcollection of leave ledger entries under each EmployeeCard."
+    }
+  }
+}

@@ -1,0 +1,874 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { Eye, LogOut, ShieldCheck, UserPlus } from 'lucide-react';
+import { AddEmployeeModal } from './components/AddEmployeeModal';
+import { AdminAccessModal } from './components/AdminAccessModal';
+import { EmailVerificationGate } from './components/EmailVerificationGate';
+import { ExportLeaveCardModal } from './components/ExportLeaveCardModal';
+import { GoogleSignInGate } from './components/GoogleSignInGate';
+import { LeaveCardHeader } from './components/LeaveCardHeader';
+import { LeaveEntryForm } from './components/LeaveEntryForm';
+import { LeaveLedgerTable } from './components/LeaveLedgerTable';
+import { NfaLogo } from './components/NfaLogo';
+import { OfficialLeaveCardSheet } from './components/OfficialLeaveCardSheet';
+import { PrintLeaveCardModal } from './components/PrintLeaveCardModal';
+import { RosterSummaryView } from './components/RosterSummaryView';
+import { UnauthorizedAccessView } from './components/UnauthorizedAccessView';
+import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from './types/leave';
+import { formatFirebaseAuthError, normalizeAuthEmail } from './utils/authHelpers';
+import { auth, googleProvider } from './utils/firebase';
+import {
+  addAdminInFirestore,
+  addEntryInFirestore,
+  createEmployeeInFirestore,
+  deleteEmployeeWithEntriesInFirestore,
+  deleteEntryInFirestore,
+  loadSessionAccessAndEmployees,
+  removeAdminInFirestore,
+  restoreSampleEmployeesInFirestore,
+  syncUserAccountOnLogin,
+  updateEmployeeInFirestore,
+  updateEntryInFirestore,
+} from './utils/firestoreLedger';
+import {
+  computeLeaveLedger,
+  sortEmployeesAlphabetically,
+  summarizeLeaveBalances,
+} from './utils/leaveCalculator';
+import { loadSelectedEmployeeId, saveSelectedEmployeeId } from './utils/storage';
+
+type ActiveView = 'card' | 'employees';
+
+function parseReadableError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed.error?.includes('Quota exceeded')) {
+      return 'Daily database quota has been reached. Quota resets daily at midnight Pacific Time.';
+    }
+    if (parsed.error) return parsed.error;
+  } catch {
+    // Plain error string
+  }
+  return raw || fallback;
+}
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [userRole, setUserRole] = useState<UserAccessRole | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [isResendingVerification, setIsResendingVerification] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
+
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() =>
+    loadSelectedEmployeeId(),
+  );
+  const [isDbLoading, setIsDbLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  const [activeView, setActiveView] = useState<ActiveView>('card');
+  const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setIsEmailVerified(Boolean(firebaseUser?.emailVerified));
+      setAuthReady(true);
+      setAuthError(null);
+      setVerificationError(null);
+      if (!firebaseUser) {
+        setUserRole(null);
+        setEmployees([]);
+        setAdmins([]);
+        setDbError(null);
+        setVerificationStatus(null);
+        setActiveView('card');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const loadAccountAndEmployees = useCallback(async (signedInUser: User) => {
+    setIsDbLoading(true);
+    setDbError(null);
+    try {
+      await syncUserAccountOnLogin(signedInUser);
+      const session = await loadSessionAccessAndEmployees(signedInUser);
+      setUserRole(session.role);
+      setEmployees(session.employees);
+      setAdmins(session.admins);
+      if (session.role !== 'admin') {
+        setActiveView('card');
+      }
+      setSelectedEmployeeId((prevId) => {
+        const savedId = prevId ?? loadSelectedEmployeeId();
+        if (savedId && session.employees.some((emp) => emp.id === savedId)) {
+          return savedId;
+        }
+        return session.employees[0]?.id ?? null;
+      });
+    } catch (error) {
+      const message = parseReadableError(error, 'Failed to load your leave cards from Firestore.');
+      if (message.includes('Missing or insufficient permissions')) {
+        setFatalError(error instanceof Error ? error : new Error(message));
+      } else {
+        setDbError(message);
+      }
+    } finally {
+      setIsDbLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified) return;
+    void loadAccountAndEmployees(user);
+  }, [authReady, user, isEmailVerified, loadAccountAndEmployees]);
+
+  useEffect(() => {
+    saveSelectedEmployeeId(selectedEmployeeId);
+  }, [selectedEmployeeId]);
+
+  useEffect(() => {
+    if (employees.length === 0) {
+      if (selectedEmployeeId !== null) setSelectedEmployeeId(null);
+      return;
+    }
+    const exists = employees.some((emp) => emp.id === selectedEmployeeId);
+    if (!exists) {
+      setSelectedEmployeeId(employees[0].id);
+    }
+  }, [employees, selectedEmployeeId]);
+
+  const handleGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      setAuthError(formatFirebaseAuthError(error, 'Google sign-in failed. Please try again.'));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, normalizeAuthEmail(email), password);
+    } catch (error) {
+      setAuthError(formatFirebaseAuthError(error, 'Email sign-in failed. Please try again.'));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleEmailSignUp = async (displayName: string, email: string, password: string) => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const normalizedEmail = normalizeAuthEmail(email);
+      const credential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+      const trimmedName = displayName.trim();
+      if (trimmedName) {
+        await updateProfile(credential.user, { displayName: trimmedName });
+      }
+      await sendEmailVerification(credential.user);
+      setVerificationStatus(
+        `Verification link sent to ${normalizedEmail}. Verify your email, then click "I've Verified — Continue".`,
+      );
+    } catch (error) {
+      setAuthError(formatFirebaseAuthError(error, 'Could not create account. Please try again.'));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, normalizeAuthEmail(email));
+    } catch (error) {
+      const message = formatFirebaseAuthError(
+        error,
+        'Unable to send password reset email. Please try again.',
+      );
+      setAuthError(message);
+      throw new Error(message);
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleCheckEmailVerification = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+    setIsCheckingVerification(true);
+    setVerificationError(null);
+    try {
+      await currentUser.reload();
+      await currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      if (refreshed?.emailVerified) {
+        setUser(refreshed);
+        setIsEmailVerified(true);
+        setVerificationStatus(null);
+      } else {
+        setVerificationError(
+          'Your email address is not verified yet. Please click the verification link in your inbox and try again.',
+        );
+      }
+    } catch (error) {
+      setVerificationError(
+        formatFirebaseAuthError(error, 'Unable to verify status right now. Please try again.'),
+      );
+    } finally {
+      setIsCheckingVerification(false);
+    }
+  };
+
+  const handleResendVerificationEmail = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+    setIsResendingVerification(true);
+    setVerificationError(null);
+    setVerificationStatus(null);
+    try {
+      await sendEmailVerification(currentUser);
+      setVerificationStatus(
+        `A new verification link has been sent to ${currentUser.email ?? 'your email address'}.`,
+      );
+    } catch (error) {
+      setVerificationError(
+        formatFirebaseAuthError(error, 'Unable to resend verification email. Please try again.'),
+      );
+    } finally {
+      setIsResendingVerification(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setIsExportModalOpen(false);
+    setIsPrintModalOpen(false);
+    setIsEmployeeModalOpen(false);
+    setIsAdminModalOpen(false);
+    setVerificationError(null);
+    setVerificationStatus(null);
+    await signOut(auth);
+  };
+
+  const isAdmin = userRole === 'admin';
+  const isReadOnlyEmployee = userRole === 'employee';
+
+  const selectedEmployee = useMemo(
+    () => employees.find((emp) => emp.id === selectedEmployeeId) ?? null,
+    [employees, selectedEmployeeId],
+  );
+
+  const computedRows = useMemo(() => {
+    if (!selectedEmployee) return [];
+    return computeLeaveLedger(
+      selectedEmployee.initialVlBalance,
+      selectedEmployee.initialSlBalance,
+      selectedEmployee.entries,
+    );
+  }, [selectedEmployee]);
+
+  const balanceSummary = useMemo(() => {
+    if (!selectedEmployee) {
+      return {
+        vlBalance: 0,
+        slBalance: 0,
+        totalVlEarned: 0,
+        totalVlDeduction: 0,
+        totalSlEarned: 0,
+        totalSlDeduction: 0,
+      };
+    }
+    return summarizeLeaveBalances(
+      selectedEmployee.initialVlBalance,
+      selectedEmployee.initialSlBalance,
+      selectedEmployee.entries,
+    );
+  }, [selectedEmployee]);
+
+  const nextCardNumber = useMemo(() => {
+    const maxNum = employees.reduce((max, emp) => {
+      const parsed = Number.parseInt(emp.cardNumber, 10);
+      return Number.isFinite(parsed) && parsed > max ? parsed : max;
+    }, 0);
+    return String(maxNum + 1);
+  }, [employees]);
+
+  const handleMutationError = (error: unknown, fallback: string) => {
+    const message = parseReadableError(error, fallback);
+    if (message.includes('Missing or insufficient permissions')) {
+      setFatalError(error instanceof Error ? error : new Error(message));
+    } else {
+      setDbError(message);
+    }
+  };
+
+  const handleOpenCreateEmployee = () => {
+    if (!isAdmin) return;
+    setEditingEmployee(null);
+    setIsEmployeeModalOpen(true);
+  };
+
+  const handleOpenEditEmployee = () => {
+    if (!isAdmin || !selectedEmployee) return;
+    setEditingEmployee(selectedEmployee);
+    setIsEmployeeModalOpen(true);
+  };
+
+  const handleSaveEmployee = async (data: {
+    cardNumber: string;
+    name: string;
+    employeeEmail: string;
+    position: string;
+    employmentStatus: string;
+    civilStatus: string;
+    entranceToDuty: string;
+    directorateOffice: string;
+    initialVlBalance: number;
+    initialSlBalance: number;
+  }) => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      if (editingEmployee) {
+        const sanitized = await updateEmployeeInFirestore(user.uid, editingEmployee.id, data);
+        setEmployees((prev) =>
+          sortEmployeesAlphabetically(
+            prev.map((emp) =>
+              emp.id === editingEmployee.id
+                ? {
+                    ...emp,
+                    ...sanitized,
+                  }
+                : emp,
+            ),
+          ),
+        );
+        return;
+      }
+
+      const newEmployee = await createEmployeeInFirestore(user.uid, data);
+      setEmployees((prev) => sortEmployeesAlphabetically([...prev, newEmployee]));
+      setSelectedEmployeeId(newEmployee.id);
+      setActiveView('card');
+    } catch (error) {
+      handleMutationError(error, 'Failed to save employee card.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteEmployee = async (employeeId: string) => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      await deleteEmployeeWithEntriesInFirestore(employeeId);
+      setEmployees((prev) => prev.filter((emp) => emp.id !== employeeId));
+    } catch (error) {
+      handleMutationError(error, 'Failed to delete employee card.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleAddEntry = async (entryData: {
+    year: string;
+    period: string;
+    particulars: string;
+    vl: { earned: number; deduction: number };
+    sl: { earned: number; deduction: number };
+  }) => {
+    if (!user || !isAdmin || !selectedEmployee) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      const newEntry = await addEntryInFirestore(user.uid, selectedEmployee.id, entryData);
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.id === selectedEmployee.id
+            ? { ...emp, entries: [...emp.entries, newEntry] }
+            : emp,
+        ),
+      );
+    } catch (error) {
+      handleMutationError(error, 'Failed to add leave entry.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUpdateEntry = async (
+    entryId: string,
+    updatedData: Omit<LeaveEntry, 'id' | 'createdAt'>,
+  ) => {
+    if (!user || !isAdmin || !selectedEmployee) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      const sanitized = await updateEntryInFirestore(
+        user.uid,
+        selectedEmployee.id,
+        entryId,
+        updatedData,
+      );
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.id === selectedEmployee.id
+            ? {
+                ...emp,
+                entries: emp.entries.map((entry) =>
+                  entry.id === entryId ? { ...entry, ...sanitized } : entry,
+                ),
+              }
+            : emp,
+        ),
+      );
+    } catch (error) {
+      handleMutationError(error, 'Failed to update leave entry.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (!user || !isAdmin || !selectedEmployee) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      await deleteEntryInFirestore(selectedEmployee.id, entryId);
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.id === selectedEmployee.id
+            ? {
+                ...emp,
+                entries: emp.entries.filter((entry) => entry.id !== entryId),
+              }
+            : emp,
+        ),
+      );
+    } catch (error) {
+      handleMutationError(error, 'Failed to delete leave entry.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleRestoreSampleCards = async () => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    setDbError(null);
+    try {
+      const restored = await restoreSampleEmployeesInFirestore(user.uid);
+      setEmployees(restored);
+      setSelectedEmployeeId(restored[0]?.id ?? null);
+    } catch (error) {
+      handleMutationError(error, 'Failed to restore sample employee cards.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleAddAdmin = async (targetEmail: string, displayName: string) => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    try {
+      const updated = await addAdminInFirestore(user, targetEmail, displayName);
+      setAdmins(updated);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (targetEmail: string) => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    try {
+      const updated = await removeAdminInFirestore(targetEmail);
+      setAdmins(updated);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const defaultEntryYear = useMemo(() => {
+    if (selectedEmployee && selectedEmployee.entries.length > 0) {
+      return selectedEmployee.entries[selectedEmployee.entries.length - 1].year;
+    }
+    return String(new Date().getFullYear());
+  }, [selectedEmployee]);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex flex-col items-center justify-center p-6 gap-3">
+        <NfaLogo className="w-12 h-12" />
+        <p className="text-sm font-medium text-slate-600">Loading NFA Leave Card...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <GoogleSignInGate
+        isSigningIn={isSigningIn}
+        errorMessage={authError}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+        onClearError={() => setAuthError(null)}
+      />
+    );
+  }
+
+  if (!isEmailVerified) {
+    return (
+      <EmailVerificationGate
+        email={user.email ?? 'your email address'}
+        isChecking={isCheckingVerification}
+        isResending={isResendingVerification}
+        errorMessage={verificationError}
+        statusMessage={verificationStatus}
+        onCheckVerified={handleCheckEmailVerification}
+        onResendEmail={handleResendVerificationEmail}
+        onSignOut={() => void handleSignOut()}
+      />
+    );
+  }
+
+  if (userRole === 'unauthorized' && !isDbLoading) {
+    return (
+      <UnauthorizedAccessView
+        email={user.email ?? 'Unknown email'}
+        isChecking={isDbLoading}
+        onRetry={() => void loadAccountAndEmployees(user)}
+        onSignOut={() => void handleSignOut()}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900">
+      {/* Top Bar: strict 3-zone contract */}
+      <header className="no-print h-14 px-3 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-6 shrink-0">
+        {/* Zone 1: Brand wordmark */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveView('card');
+            }}
+            className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#1E3A5F] hover:text-[#294973] transition-colors whitespace-nowrap shrink-0"
+          >
+            <NfaLogo className="w-7 h-7" />
+            <span>NFA Leave Card</span>
+          </a>
+        </div>
+
+        {/* Zone 2: Concise single-line navigation */}
+        <nav
+          aria-label="Primary"
+          className="flex items-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveView('card')}
+            className={`px-2 py-1.5 rounded-t-md border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeView === 'card'
+                ? 'border-[#1E3A5F] text-slate-900 hover:bg-slate-100/70'
+                : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100/80 hover:border-slate-300'
+            }`}
+          >
+            {isReadOnlyEmployee ? 'My Leave Card' : 'Leave Card'}
+          </button>
+          {(isAdmin || (isReadOnlyEmployee && employees.length > 1)) && (
+            <button
+              type="button"
+              onClick={() => setActiveView('employees')}
+              className={`px-2 py-1.5 rounded-t-md border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeView === 'employees'
+                  ? 'border-[#1E3A5F] text-slate-900 hover:bg-slate-100/70'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100/80 hover:border-slate-300'
+              }`}
+            >
+              {isReadOnlyEmployee ? 'My Cards' : 'Employees'}
+            </button>
+          )}
+        </nav>
+
+        {/* Zone 3: Primary Actions + Signed-in Personal Account */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsAdminModalOpen(true)}
+                disabled={isDbLoading}
+                aria-label="Manage Admins"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#1E3A5F]" aria-hidden="true" />
+                <span className="hidden sm:inline">Admins</span>
+              </button>
+
+              {activeView === 'card' && (
+                <button
+                  type="button"
+                  onClick={handleOpenCreateEmployee}
+                  disabled={isSaving || isDbLoading}
+                  aria-label="Add Employee"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1E3A5F] rounded-md hover:bg-[#294973] active:bg-[#162D4A] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Add Employee</span>
+                  <span className="sm:hidden">Add</span>
+                </button>
+              )}
+            </>
+          )}
+
+          {isReadOnlyEmployee && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap">
+              <Eye className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <span>Read-Only</span>
+            </span>
+          )}
+
+          <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName ?? user.email ?? 'Account'}
+                referrerPolicy="no-referrer"
+                className="w-7 h-7 rounded-full border border-slate-200 object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-full bg-[#1E3A5F] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                {(user.displayName ?? user.email ?? 'U').slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <span
+              title={user.email ?? user.displayName ?? undefined}
+              className="hidden md:inline max-w-[140px] truncate text-xs font-medium text-slate-700"
+            >
+              {user.displayName || user.email}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              aria-label="Sign out"
+              title="Sign out"
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Workspace Body */}
+      <div
+        className={`flex-1 flex min-h-0 ${
+          isExportModalOpen || isPrintModalOpen || (activeView === 'card' && selectedEmployee)
+            ? 'no-print'
+            : ''
+        }`}
+      >
+        <main className="flex-1 min-w-0 p-4 sm:p-6 overflow-y-auto print-full-width">
+          <div className="max-w-[1240px] mx-auto space-y-5 print-full-width">
+            {dbError && (
+              <div
+                role="alert"
+                className="no-print flex items-center justify-between gap-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700"
+              >
+                <span>{dbError}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void loadAccountAndEmployees(user)}
+                    className="px-2.5 py-1 font-medium text-red-800 bg-white border border-red-300 rounded hover:bg-red-100 hover:border-red-400 transition-colors cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDbError(null)}
+                    className="px-2 py-1 font-medium text-red-700 rounded hover:text-red-900 hover:bg-red-100 transition-colors cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isDbLoading ? (
+              <section className="bg-white border border-slate-200 rounded-lg p-12 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-700">
+                  Loading leave ledger from Firebase...
+                </p>
+              </section>
+            ) : activeView === 'employees' ? (
+              <RosterSummaryView
+                employees={employees}
+                onOpenEmployeeCard={(id) => {
+                  setSelectedEmployeeId(id);
+                  setActiveView('card');
+                }}
+              />
+            ) : selectedEmployee ? (
+              <>
+                <LeaveCardHeader
+                  employee={selectedEmployee}
+                  summary={balanceSummary}
+                  readOnly={!isAdmin}
+                  onEditEmployee={handleOpenEditEmployee}
+                  onExportCard={() => setIsExportModalOpen(true)}
+                  onPrintCard={() => setIsPrintModalOpen(true)}
+                  onDeleteEmployee={() => void handleDeleteEmployee(selectedEmployee.id)}
+                />
+
+                {isAdmin && (
+                  <LeaveEntryForm
+                    currentVlBalance={balanceSummary.vlBalance}
+                    currentSlBalance={balanceSummary.slBalance}
+                    defaultYear={defaultEntryYear}
+                    onAddEntry={(entry) => void handleAddEntry(entry)}
+                  />
+                )}
+
+                <LeaveLedgerTable
+                  initialVlBalance={selectedEmployee.initialVlBalance}
+                  initialSlBalance={selectedEmployee.initialSlBalance}
+                  rows={computedRows}
+                  readOnly={!isAdmin}
+                  onUpdateEntry={(entryId, data) => void handleUpdateEntry(entryId, data)}
+                  onDeleteEntry={(entryId) => void handleDeleteEntry(entryId)}
+                />
+              </>
+            ) : (
+              <section className="bg-white border border-slate-200 rounded-lg p-12 text-center space-y-4">
+                <h1 className="text-lg font-semibold text-slate-900">
+                  No Employee Leave Cards Yet
+                </h1>
+                <p className="text-sm text-slate-500 max-w-md mx-auto">
+                  {isAdmin
+                    ? 'Add a new employee to save their Vacation Leave and Sick Leave ledger in Firestore, or restore the sample records.'
+                    : 'No leave card is currently assigned to your email address.'}
+                </p>
+                {isAdmin && (
+                  <div className="flex items-center justify-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenCreateEmployee}
+                      disabled={isSaving}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1E3A5F] rounded-md hover:bg-[#294973] active:bg-[#162D4A] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4" aria-hidden="true" />
+                      <span>Add Employee</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRestoreSampleCards()}
+                      disabled={isSaving}
+                      className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 hover:text-slate-900 hover:border-slate-400 disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      {isSaving ? 'Saving...' : 'Restore Sample Cards'}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Dedicated Print Sheet for "Print Card" when modals are closed */}
+      {activeView === 'card' && selectedEmployee && !isExportModalOpen && !isPrintModalOpen && (
+        <div className="hidden print:block p-2 bg-white">
+          <OfficialLeaveCardSheet
+            employee={selectedEmployee}
+            rows={computedRows}
+            ariaLabel="Printable Official NFA Employee Leave Card"
+          />
+        </div>
+      )}
+
+      {isAdmin && (
+        <>
+          <AddEmployeeModal
+            isOpen={isEmployeeModalOpen}
+            editingEmployee={editingEmployee}
+            nextCardNumber={nextCardNumber}
+            onClose={() => setIsEmployeeModalOpen(false)}
+            onSave={(data) => void handleSaveEmployee(data)}
+          />
+
+          <AdminAccessModal
+            isOpen={isAdminModalOpen}
+            admins={admins}
+            currentUserEmail={user.email ?? ''}
+            isBusy={isSaving}
+            onClose={() => setIsAdminModalOpen(false)}
+            onAddAdmin={handleAddAdmin}
+            onRemoveAdmin={handleRemoveAdmin}
+          />
+        </>
+      )}
+
+      {selectedEmployee && (
+        <>
+          <ExportLeaveCardModal
+            isOpen={isExportModalOpen}
+            employee={selectedEmployee}
+            rows={computedRows}
+            onClose={() => setIsExportModalOpen(false)}
+          />
+
+          <PrintLeaveCardModal
+            isOpen={isPrintModalOpen}
+            employee={selectedEmployee}
+            rows={computedRows}
+            onClose={() => setIsPrintModalOpen(false)}
+          />
+        </>
+      )}
+    </div>
+  );
+}

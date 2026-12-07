@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BLUEPRINT_LIMITS,
+  PRIMARY_ADMIN_EMAIL,
+  buildAdminCreateFields,
+  buildEmployeeCreateFields,
+  buildEmployeeUpdateFields,
+  buildLeaveEntryCreateFields,
+  buildLeaveEntryUpdateFields,
+  buildUserAccountFields,
+  emailToAdminDocId,
+  isPrimaryAdminEmail,
+  isValidEmailAddress,
+  isValidFirestoreId,
+  mapStoredDocsToAdmins,
+  mapStoredDocsToEmployees,
+  resolveUserAccessRole,
+  sanitizeFirestoreId,
+  sortLeaveEntriesChronologically,
+} from './firestorePayloads';
+
+test('emailToAdminDocId produces deterministic Firestore-safe IDs without collisions', () => {
+  const id1 = emailToAdminDocId('  Christian.Suico+1_test-a@GMAIL.com ');
+  const id2 = emailToAdminDocId('christian.suico+1_test-a@gmail.com');
+  const idDot = emailToAdminDocId('a.b@gmail.com');
+  const idUnderscore = emailToAdminDocId('a_b@gmail.com');
+
+  assert.equal(id1, id2);
+  assert.equal(isValidFirestoreId(id1), true);
+  assert.notEqual(idDot, idUnderscore);
+  assert.equal(isPrimaryAdminEmail('  CHRISTIANSUICO678@GMAIL.COM '), true);
+  assert.equal(isPrimaryAdminEmail('other@gmail.com'), false);
+  assert.equal(isValidEmailAddress('hr.admin@gmail.com'), true);
+  assert.equal(isValidEmailAddress('not-an-email'), false);
+});
+
+test('resolveUserAccessRole assigns admin, read-only employee, or unauthorized correctly', () => {
+  assert.equal(
+    resolveUserAccessRole({
+      email: PRIMARY_ADMIN_EMAIL,
+      hasAdminDoc: false,
+      matchedEmployeesCount: 0,
+    }),
+    'admin',
+  );
+  assert.equal(
+    resolveUserAccessRole({
+      email: 'coadmin@gmail.com',
+      hasAdminDoc: true,
+      matchedEmployeesCount: 0,
+    }),
+    'admin',
+  );
+  assert.equal(
+    resolveUserAccessRole({
+      email: 'juan@gmail.com',
+      hasAdminDoc: false,
+      matchedEmployeesCount: 1,
+    }),
+    'employee',
+  );
+  assert.equal(
+    resolveUserAccessRole({
+      email: 'stranger@gmail.com',
+      hasAdminDoc: false,
+      matchedEmployeesCount: 0,
+    }),
+    'unauthorized',
+  );
+});
+
+test('buildAdminCreateFields normalizes email and preserves admin audit info', () => {
+  const fields = buildAdminCreateFields({
+    email: '  CoAdmin@Gmail.com ',
+    displayName: '  HR Officer  ',
+    addedByUid: 'uid-primary',
+    addedByEmail: 'ChristianSuico678@gmail.com',
+  });
+
+  assert.equal(fields.email, 'coadmin@gmail.com');
+  assert.equal(fields.displayName, 'HR Officer');
+  assert.equal(fields.addedByUid, 'uid-primary');
+  assert.equal(fields.addedByEmail, PRIMARY_ADMIN_EMAIL);
+});
+
+test('mapStoredDocsToAdmins always includes primary admin first and marks isPrimary', () => {
+  const admins = mapStoredDocsToAdmins([
+    {
+      id: emailToAdminDocId('b@gmail.com'),
+      data: {
+        email: 'b@gmail.com',
+        displayName: 'B Admin',
+        addedByUid: 'u1',
+        addedByEmail: PRIMARY_ADMIN_EMAIL,
+        createdAt: '2026-12-06T00:00:00.000Z',
+      },
+    },
+    {
+      id: emailToAdminDocId('a@gmail.com'),
+      data: {
+        email: 'a@gmail.com',
+        displayName: 'A Admin',
+        addedByUid: 'u1',
+        addedByEmail: PRIMARY_ADMIN_EMAIL,
+        createdAt: '2026-12-06T00:00:00.000Z',
+      },
+    },
+  ]);
+
+  assert.equal(admins.length, 3);
+  assert.equal(admins[0].email, PRIMARY_ADMIN_EMAIL);
+  assert.equal(admins[0].isPrimary, true);
+  assert.equal(admins[1].email, 'a@gmail.com');
+  assert.equal(admins[1].isPrimary, false);
+});
+
+test('buildUserAccountFields provides valid defaults when displayName/photoURL are missing', () => {
+  const fields = buildUserAccountFields({
+    uid: 'user_123-abc',
+    displayName: '',
+    email: 'juan.delacruz@gmail.com',
+    photoURL: null,
+  });
+
+  assert.equal(fields.uid, 'user_123-abc');
+  assert.equal(fields.displayName, 'juan.delacruz');
+  assert.equal(fields.email, 'juan.delacruz@gmail.com');
+  assert.equal(fields.photoURL, '');
+  assert.equal(isValidFirestoreId(fields.uid), true);
+});
+
+test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeEmail, and protects createdByUid', () => {
+  const fields = buildEmployeeCreateFields('admin-1', {
+    cardNumber: '1'.repeat(100),
+    name: 'A'.repeat(250),
+    employeeEmail: '  Juan.DelaCruz@Gmail.com ',
+    position: 'P'.repeat(250),
+    employmentStatus: 'Permanent',
+    civilStatus: 'Single',
+    entranceToDuty: 'Jan 1, 2025',
+    directorateOffice: 'NCR',
+    initialVlBalance: -5,
+    initialSlBalance: 9999999,
+  });
+
+  assert.equal(fields.createdByUid, 'admin-1');
+  assert.equal(fields.updatedByUid, 'admin-1');
+  assert.equal(fields.employeeEmail, 'juan.delacruz@gmail.com');
+  assert.equal(fields.cardNumber.length, BLUEPRINT_LIMITS.employee.cardNumberMax);
+  assert.equal(fields.name.length, BLUEPRINT_LIMITS.employee.nameMax);
+  assert.equal(fields.position.length, BLUEPRINT_LIMITS.employee.positionMax);
+  assert.equal(fields.initialVlBalance, 0);
+  assert.equal(fields.initialSlBalance, 100000);
+});
+
+test('buildEmployeeUpdateFields omits createdByUid so creator audit remains immutable', () => {
+  const fields = buildEmployeeUpdateFields('admin-2', {
+    cardNumber: '12',
+    name: 'REYES, ANA M.',
+    employeeEmail: 'ana@gmail.com',
+    position: 'CLERK II',
+    employmentStatus: 'Permanent',
+    civilStatus: 'Single',
+    entranceToDuty: '2024-01-01',
+    directorateOffice: 'HRMD',
+    initialVlBalance: 10,
+    initialSlBalance: 10,
+  });
+
+  assert.equal('createdByUid' in fields, false);
+  assert.equal(fields.updatedByUid, 'admin-2');
+  assert.equal(fields.employeeEmail, 'ana@gmail.com');
+});
+
+test('buildLeaveEntryCreateFields and UpdateFields obey blueprint bounds', () => {
+  const createFields = buildLeaveEntryCreateFields('admin-1', 'emp-1', {
+    year: '2026',
+    period: '05/31',
+    particulars: 'Vacation Leave (VL) '.repeat(20),
+    vl: { earned: 1.25, deduction: -1 },
+    sl: { earned: 1.25, deduction: 0.5 },
+  });
+
+  assert.equal(createFields.createdByUid, 'admin-1');
+  assert.equal(createFields.employeeId, 'emp-1');
+  assert.equal(createFields.particulars.length, BLUEPRINT_LIMITS.entry.particularsMax);
+  assert.equal(createFields.vlDeduction, 0);
+
+  const updateFields = buildLeaveEntryUpdateFields('admin-2', {
+    year: '2026',
+    period: '06/30',
+    particulars: 'Sick Leave (SL)',
+    vl: { earned: 1.25, deduction: 0 },
+    sl: { earned: 1.25, deduction: 1 },
+  });
+
+  assert.equal('createdByUid' in updateFields, false);
+  assert.equal('employeeId' in updateFields, false);
+  assert.equal(updateFields.updatedByUid, 'admin-2');
+});
+
+test('sortLeaveEntriesChronologically preserves MM/DD order for batch-seeded entries', () => {
+  const sameTime = '2026-12-06T12:00:00.000Z';
+  const sorted = sortLeaveEntriesChronologically([
+    {
+      id: 'e3',
+      year: '2016',
+      period: '12/12',
+      particulars: 'FL/VL',
+      vl: { earned: 0, deduction: 1 },
+      sl: { earned: 0, deduction: 0 },
+      createdAt: sameTime,
+    },
+    {
+      id: 'e1',
+      year: '2016',
+      period: '12/7',
+      particulars: 'FL/VL',
+      vl: { earned: 0, deduction: 1 },
+      sl: { earned: 0, deduction: 0 },
+      createdAt: sameTime,
+    },
+    {
+      id: 'e0',
+      year: '2015',
+      period: '07/30',
+      particulars: 'Initial',
+      vl: { earned: 0.417, deduction: 0 },
+      sl: { earned: 0.417, deduction: 0 },
+      createdAt: sameTime,
+    },
+  ]);
+
+  assert.deepEqual(
+    sorted.map((e) => e.id),
+    ['e0', 'e1', 'e3'],
+  );
+});
+
+test('mapStoredDocsToEmployees sorts employees alphabetically and converts timestamps', () => {
+  const employees = mapStoredDocsToEmployees(
+    [
+      {
+        id: 'emp-2',
+        data: {
+          cardNumber: '2',
+          name: 'ZAPATA, LUIS',
+          employeeEmail: 'luis@gmail.com',
+          position: 'AIDE',
+          employmentStatus: 'Casual',
+          civilStatus: 'Single',
+          entranceToDuty: '2025',
+          directorateOffice: 'NCR',
+          initialVlBalance: 2,
+          initialSlBalance: 3,
+          createdAt: { toDate: () => new Date('2026-01-01T00:00:00.000Z') },
+        },
+      },
+      {
+        id: 'emp-1',
+        data: {
+          cardNumber: '1',
+          name: 'ALVAREZ, MARIA',
+          employeeEmail: '',
+          position: 'CLERK',
+          employmentStatus: 'Permanent',
+          civilStatus: 'Married',
+          entranceToDuty: '2024',
+          directorateOffice: 'HRMD',
+          initialVlBalance: 5,
+          initialSlBalance: 5,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    ],
+    {
+      'emp-1': [
+        {
+          id: 'entry-1',
+          data: {
+            year: '2026',
+            period: '01/31',
+            particulars: 'VL',
+            vlEarned: 1.25,
+            vlDeduction: 0,
+            slEarned: 1.25,
+            slDeduction: 0,
+            createdAt: { toDate: () => new Date('2026-01-31T00:00:00.000Z') },
+          },
+        },
+      ],
+    },
+  );
+
+  assert.equal(employees.length, 2);
+  assert.equal(employees[0].name, 'ALVAREZ, MARIA');
+  assert.equal(employees[0].employeeEmail, '');
+  assert.equal(employees[0].entries[0].vl.earned, 1.25);
+  assert.equal(employees[1].name, 'ZAPATA, LUIS');
+  assert.equal(employees[1].employeeEmail, 'luis@gmail.com');
+  assert.equal(sanitizeFirestoreId('../bad/id!'), '---bad-id-');
+});

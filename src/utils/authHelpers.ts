@@ -1,0 +1,125 @@
+import { isValidEmailAddress } from './firestorePayloads';
+
+export interface AuthValidationErrors {
+  displayName?: string;
+  email?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+export function normalizeAuthEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function validateSignInInput(email: string, password: string): AuthValidationErrors {
+  const errors: AuthValidationErrors = {};
+  const normalizedEmail = normalizeAuthEmail(email);
+
+  if (!normalizedEmail) {
+    errors.email = 'Email address is required.';
+  } else if (!isValidEmailAddress(normalizedEmail)) {
+    errors.email = 'Please enter a valid email address.';
+  }
+
+  if (!password) {
+    errors.password = 'Password is required.';
+  }
+
+  return errors;
+}
+
+export function validateSignUpInput(
+  displayName: string,
+  email: string,
+  password: string,
+  confirmPassword: string,
+): AuthValidationErrors {
+  const errors: AuthValidationErrors = {};
+  const trimmedName = displayName.trim();
+  const normalizedEmail = normalizeAuthEmail(email);
+
+  if (trimmedName.length > 120) {
+    errors.displayName = 'Full name must be 120 characters or fewer.';
+  }
+
+  if (!normalizedEmail) {
+    errors.email = 'Email address is required.';
+  } else if (!isValidEmailAddress(normalizedEmail)) {
+    errors.email = 'Please enter a valid email address.';
+  }
+
+  if (!password) {
+    errors.password = 'Password is required.';
+  } else if (password.length < 6) {
+    errors.password = 'Password must be at least 6 characters.';
+  } else if (password.length > 128) {
+    errors.password = 'Password must be 128 characters or fewer.';
+  }
+
+  if (!confirmPassword) {
+    errors.confirmPassword = 'Please confirm your password.';
+  } else if (confirmPassword !== password) {
+    errors.confirmPassword = 'Passwords do not match.';
+  }
+
+  return errors;
+}
+
+export function validatePasswordResetInput(email: string): AuthValidationErrors {
+  const errors: AuthValidationErrors = {};
+  const normalizedEmail = normalizeAuthEmail(email);
+
+  if (!normalizedEmail) {
+    errors.email = 'Email address is required.';
+  } else if (!isValidEmailAddress(normalizedEmail)) {
+    errors.email = 'Please enter a valid email address.';
+  }
+
+  return errors;
+}
+
+const AUTH_ERROR_MAP: Record<string, string> = {
+  'auth/invalid-credential': 'Incorrect email or password. Please check your credentials and try again.',
+  'auth/wrong-password': 'Incorrect email or password. Please check your credentials and try again.',
+  'auth/user-not-found': 'Incorrect email or password. Please check your credentials and try again.',
+  'auth/invalid-email': 'Please enter a valid email address.',
+  'auth/email-already-in-use':
+    'An account with this email already exists. Try signing in or resetting your password.',
+  'auth/weak-password': 'Password is too weak. Please use at least 6 characters.',
+  'auth/operation-not-allowed':
+    'Email/Password sign-in is not yet enabled in Firebase Authentication. Enable the Email/Password provider in Firebase Console.',
+  'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+  'auth/user-disabled': 'This account has been disabled. Please contact your administrator.',
+  'auth/popup-closed-by-user': 'Sign-in popup was closed before completing login. Please try again.',
+  'auth/cancelled-popup-request': 'Sign-in popup was closed before completing login. Please try again.',
+  'auth/popup-blocked': 'Your browser blocked the Google sign-in popup. Please allow popups for this site.',
+  'auth/network-request-failed':
+    'Network error while contacting the authentication service. Please check your connection and try again.',
+  'auth/requires-recent-login': 'Please sign out and sign in again to complete this action.',
+};
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  fallback = 'Authentication failed. Please try again.',
+): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+
+  if (code && AUTH_ERROR_MAP[code]) {
+    return AUTH_ERROR_MAP[code];
+  }
+
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+  const codeMatch = rawMessage.match(/auth\/[a-z0-9-]+/);
+  if (codeMatch && AUTH_ERROR_MAP[codeMatch[0]]) {
+    return AUTH_ERROR_MAP[codeMatch[0]];
+  }
+
+  if (rawMessage && !rawMessage.startsWith('Firebase: Error')) {
+    return rawMessage;
+  }
+
+  return fallback;
+}

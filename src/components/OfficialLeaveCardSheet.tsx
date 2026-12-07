@@ -1,0 +1,345 @@
+import type { ComputedLeaveRow, Employee } from '../types/leave';
+import { formatLeaveBalance, formatLeaveDelta } from '../utils/leaveCalculator';
+import type { PrintFontSize } from '../utils/printOptions';
+import { NfaLogo } from './NfaLogo';
+
+interface OfficialLeaveCardSheetProps {
+  employee: Employee;
+  rows: ComputedLeaveRow[];
+  ariaLabel?: string;
+  minRows?: number;
+  monochrome?: boolean;
+  showYearHighlights?: boolean;
+  fontSize?: PrintFontSize;
+  showPrintFooter?: boolean;
+  landscape?: boolean;
+  scale?: number;
+}
+
+const DEFAULT_MIN_FORM_ROWS = 30;
+
+export function OfficialLeaveCardSheet({
+  employee,
+  rows,
+  ariaLabel = 'Official NFA Employee Leave Card',
+  minRows = DEFAULT_MIN_FORM_ROWS,
+  monochrome = false,
+  showYearHighlights = true,
+  fontSize = 'standard',
+  showPrintFooter = false,
+  landscape = false,
+  scale = 100,
+}: OfficialLeaveCardSheetProps) {
+  const openingYear = rows[0]?.year || '';
+  let lastYear: string | null = openingYear || null;
+
+  const renderedRows: Array<
+    | { type: 'year'; key: string; year: string }
+    | { type: 'entry'; key: string; row: ComputedLeaveRow }
+  > = [];
+
+  for (const row of rows) {
+    if (row.year && row.year !== lastYear) {
+      renderedRows.push({
+        type: 'year',
+        key: `year-${row.year}-${row.id}`,
+        year: row.year,
+      });
+      lastYear = row.year;
+    }
+    renderedRows.push({
+      type: 'entry',
+      key: row.id,
+      row,
+    });
+  }
+
+  const blankRowCount = Math.max(0, minRows - (1 + renderedRows.length));
+
+  const tableTextClass =
+    fontSize === 'compact'
+      ? 'text-[9.5px]'
+      : fontSize === 'large'
+        ? 'text-[11.5px]'
+        : 'text-[10.5px]';
+
+  const rowHeightClass =
+    fontSize === 'compact'
+      ? 'h-[19px]'
+      : fontSize === 'large'
+        ? 'h-[24px]'
+        : 'h-[22px]';
+
+  const openingYearHighlightClass =
+    openingYear && showYearHighlights && !monochrome
+      ? 'bg-amber-100/80 text-amber-950'
+      : '';
+
+  const transitionYearHighlightClass =
+    showYearHighlights && !monochrome
+      ? 'bg-emerald-100/80 text-emerald-950'
+      : 'bg-slate-100/60 text-slate-900';
+
+  const zoomRatio = scale !== 100 ? scale / 100 : undefined;
+
+  return (
+    <article
+      aria-label={ariaLabel}
+      style={zoomRatio ? { zoom: zoomRatio } : undefined}
+      className={`bg-white border border-slate-300 shadow-sm mx-auto p-4 sm:p-6 text-slate-900 print:border-0 print:shadow-none print:p-0 print:max-w-none ${
+        landscape ? 'max-w-[1040px]' : 'max-w-[840px]'
+      } ${monochrome ? 'grayscale' : ''}`}
+    >
+      {/* Centered Official NFA Header matching physical form */}
+      <header className="relative flex items-center justify-center py-1 mb-4">
+        <div className="flex items-center gap-3.5">
+          <NfaLogo className="w-12 h-12" />
+          <div className="text-center leading-tight">
+            <p className="text-sm sm:text-base font-bold tracking-wider uppercase text-slate-800">
+              National Food Authority
+            </p>
+            <h3 className="text-base sm:text-lg font-bold tracking-wide uppercase text-slate-900 mt-0.5">
+              Employee&apos;s Leave Card
+            </h3>
+          </div>
+        </div>
+
+        {employee.cardNumber && (
+          <span
+            aria-label="Card number"
+            className="absolute right-2 sm:right-4 top-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900"
+          >
+            {employee.cardNumber}
+          </span>
+        )}
+      </header>
+
+      {/* 2x3 Inline Fill-in-the-Blank Metadata Lines */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-x-3 gap-y-1.5 mb-1.5 text-[11px]">
+        <div className="sm:col-span-5 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Name</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.name}
+          </span>
+        </div>
+        <div className="sm:col-span-4 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Employment Status</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.employmentStatus}
+          </span>
+        </div>
+        <div className="sm:col-span-3 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Entrance to Duty</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.entranceToDuty}
+          </span>
+        </div>
+
+        <div className="sm:col-span-5 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Position</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.position}
+          </span>
+        </div>
+        <div className="sm:col-span-4 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Civil Status</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.civilStatus}
+          </span>
+        </div>
+        <div className="sm:col-span-3 flex items-baseline gap-1.5 min-w-0">
+          <span className="text-slate-800 shrink-0">Directorate/Office</span>
+          <span className="flex-1 border-b border-slate-700 px-1.5 pb-0.5 font-semibold text-slate-900 truncate min-h-[16px]">
+            {employee.directorateOffice}
+          </span>
+        </div>
+      </div>
+
+      {/* Official 12-Column NFA Leave Card Grid */}
+      <div className="overflow-x-auto print:overflow-visible">
+        <table
+          className={`w-full min-w-[560px] md:min-w-0 print:min-w-0 border-collapse ${tableTextClass} border-x border-slate-900 border-t-2 border-b-2 table-fixed`}
+        >
+          <colgroup>
+            <col className="w-[7%]" />
+            <col className="w-[19%]" />
+            <col className="w-[6.5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[7.5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[7%]" />
+            <col className="w-[6.5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[7.5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[7%]" />
+          </colgroup>
+          <thead>
+            <tr className="bg-white text-slate-900">
+              <th
+                rowSpan={2}
+                className="border border-slate-700 px-1 py-1.5 font-bold uppercase text-center text-[10px]"
+              >
+                PERIOD
+              </th>
+              <th
+                rowSpan={2}
+                className="border border-slate-700 px-1 py-1.5 font-bold uppercase text-center text-[10px]"
+              >
+                PARTICULARS
+              </th>
+              <th
+                colSpan={5}
+                className="border border-slate-700 px-1 py-1 font-bold uppercase text-center text-[10px] tracking-wide"
+              >
+                VACATION LEAVE
+              </th>
+              <th
+                colSpan={5}
+                className="border border-slate-700 px-1 py-1 font-bold uppercase text-center text-[10px] tracking-wide"
+              >
+                SICK LEAVE
+              </th>
+            </tr>
+            <tr className="bg-white text-slate-800 text-[8.5px] leading-tight">
+              <th className="border border-slate-700 px-0.5 py-1 font-bold text-center">EARNED</th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                Absence<br />Undertime<br />W/Pay
+              </th>
+              <th className="border border-slate-700 px-0.5 py-1 font-bold text-center">BALANCE</th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                Absence<br />Undertime<br />W/O Pay
+              </th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                REMARKS
+              </th>
+
+              <th className="border border-slate-700 px-0.5 py-1 font-bold text-center">EARNED</th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                Absence<br />Undertime<br />W/Pay
+              </th>
+              <th className="border border-slate-700 px-0.5 py-1 font-bold text-center">BALANCE</th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                Absence<br />Undertime<br />W/O Pay
+              </th>
+              <th className="border border-slate-700 px-0.5 py-1 font-medium text-center">
+                REMARKS
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {/* Row 1: BAL. BROUGHT FORWARD with starting year */}
+            <tr className={rowHeightClass}>
+              <td
+                className={`border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums ${openingYearHighlightClass}`}
+              >
+                {openingYear}
+              </td>
+              <td className="border border-slate-700 px-1.5 py-0.5 text-center font-bold text-[9.5px] tracking-tight">
+                BAL. BROUGHT FORWARD:
+              </td>
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums">
+                {employee.initialVlBalance > 0
+                  ? formatLeaveBalance(employee.initialVlBalance)
+                  : ''}
+              </td>
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums">
+                {employee.initialSlBalance > 0
+                  ? formatLeaveBalance(employee.initialSlBalance)
+                  : ''}
+              </td>
+              <td className="border border-slate-700 px-1 py-0.5" />
+              <td className="border border-slate-700 px-1 py-0.5" />
+            </tr>
+
+            {renderedRows.map((item) =>
+              item.type === 'year' ? (
+                <tr key={item.key} className={rowHeightClass}>
+                  <td
+                    className={`border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums ${transitionYearHighlightClass}`}
+                  >
+                    {item.year}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                </tr>
+              ) : (
+                <tr key={item.key} className={rowHeightClass}>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
+                    {item.row.period}
+                  </td>
+                  <td className="border border-slate-700 px-1.5 py-0.5 text-left truncate">
+                    {item.row.particulars}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono tabular-nums">
+                    {formatLeaveDelta(item.row.vl.earned)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono tabular-nums">
+                    {formatLeaveDelta(item.row.vl.deduction)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums">
+                    {formatLeaveBalance(item.row.vlBalance)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono tabular-nums">
+                    {formatLeaveDelta(item.row.sl.earned)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono tabular-nums">
+                    {formatLeaveDelta(item.row.sl.deduction)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5 text-center font-mono font-bold tabular-nums">
+                    {formatLeaveBalance(item.row.slBalance)}
+                  </td>
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                  <td className="border border-slate-700 px-1 py-0.5" />
+                </tr>
+              ),
+            )}
+
+            {Array.from({ length: blankRowCount }).map((_, idx) => (
+              <tr key={`blank-${idx}`} className={rowHeightClass}>
+                <td className="border border-slate-700 px-1 py-0.5">&nbsp;</td>
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+                <td className="border border-slate-700 px-1 py-0.5" />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {showPrintFooter && (
+        <footer className="mt-2.5 flex items-center justify-between text-[9.5px] text-slate-600">
+          <span>National Food Authority — Employee&apos;s Leave Card</span>
+          <span>
+            Printed {new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+          </span>
+        </footer>
+      )}
+    </article>
+  );
+}

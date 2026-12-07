@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const RULES_TEXT = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+
+interface AuthContext {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+const REQUEST_TIME = 'SERVER_TIMESTAMP';
+const PRIMARY_ADMIN = 'christiansuico678@gmail.com';
+const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function emailKey(email: string): string {
+  return email
+    .toLowerCase()
+    .replace(/_/g, '_u_')
+    .replace(/-/g, '_h_')
+    .replace(/@/g, '_a_')
+    .replace(/\./g, '_d_')
+    .replace(/\+/g, '_p_')
+    .replace(/[^a-zA-Z0-9_\-]/g, '_');
+}
+
+function isValidId(id: unknown): id is string {
+  return typeof id === 'string' && id.length >= 1 && id.length <= 128 && ID_REGEX.test(id);
+}
+
+function isBoundedString(val: unknown, minLen: number, maxLen: number): val is string {
+  return typeof val === 'string' && val.length >= minLen && val.length <= maxLen;
+}
+
+function isNonNegativeNumber(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100000;
+}
+
+function isAdmin(auth: AuthContext | null, adminsDb: Record<string, { email: string }>): boolean {
+  if (!auth || !auth.emailVerified || auth.email.length < 3) return false;
+  const lower = auth.email.toLowerCase();
+  if (lower === PRIMARY_ADMIN) return true;
+  const key = emailKey(lower);
+  return isValidId(key) && Boolean(adminsDb[key]) && adminsDb[key].email === lower;
+}
+
+function evaluateUserRead(
+  auth: AuthContext | null,
+  op: 'get' | 'list',
+  pathUserId?: string,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (op === 'list') return 'PERMISSION_DENIED';
+  if (!auth || !auth.emailVerified || !pathUserId || auth.uid !== pathUserId || !isValidId(pathUserId)) {
+    return 'PERMISSION_DENIED';
+  }
+  return 'ALLOW';
+}
+
+function evaluateAdminWrite(
+  auth: AuthContext | null,
+  op: 'create' | 'delete',
+  adminId: string,
+  adminsDb: Record<string, { email: string }>,
+  data?: Record<string, unknown>,
+  existingData?: { email: string },
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!isAdmin(auth, adminsDb) || !isValidId(adminId)) return 'PERMISSION_DENIED';
+  if (op === 'delete') {
+    if (!existingData || existingData.email === PRIMARY_ADMIN) return 'PERMISSION_DENIED';
+    return 'ALLOW';
+  }
+  if (!data || !auth) return 'PERMISSION_DENIED';
+  const required = ['email', 'displayName', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'];
+  const keys = Object.keys(data);
+  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    !isBoundedString(data.email, 3, 254) ||
+    data.email !== data.email.toLowerCase() ||
+    emailKey(data.email) !== adminId ||
+    !isBoundedString(data.displayName, 0, 120) ||
+    data.addedByUid !== auth.uid ||
+    data.createdAt !== REQUEST_TIME ||
+    data.updatedAt !== REQUEST_TIME
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+  return 'ALLOW';
+}
+
+function evaluateEmployeeRead(
+  auth: AuthContext | null,
+  op: 'get' | 'list',
+  adminsDb: Record<string, { email: string }>,
+  employeeId: string,
+  existingData: { employeeEmail: string },
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (op === 'get' && !isValidId(employeeId)) return 'PERMISSION_DENIED';
+  if (isAdmin(auth, adminsDb)) return 'ALLOW';
+  if (
+    auth &&
+    auth.emailVerified &&
+    existingData.employeeEmail !== '' &&
+    existingData.employeeEmail === auth.email.toLowerCase()
+  ) {
+    return 'ALLOW';
+  }
+  return 'PERMISSION_DENIED';
+}
+
+function evaluateEmployeeWrite(
+  auth: AuthContext | null,
+  op: 'create' | 'update' | 'delete',
+  adminsDb: Record<string, { email: string }>,
+  employeeId: string,
+  data?: Record<string, unknown>,
+  existingData?: Record<string, unknown>,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!isAdmin(auth, adminsDb) || !isValidId(employeeId) || !auth) return 'PERMISSION_DENIED';
+  if (op === 'delete') return 'ALLOW';
+  if (!data) return 'PERMISSION_DENIED';
+
+  const required = [
+    'cardNumber',
+    'name',
+    'employeeEmail',
+    'position',
+    'employmentStatus',
+    'civilStatus',
+    'entranceToDuty',
+    'directorateOffice',
+    'initialVlBalance',
+    'initialSlBalance',
+    'createdByUid',
+    'updatedByUid',
+    'createdAt',
+    'updatedAt',
+  ];
+  const keys = Object.keys(data);
+  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    !isBoundedString(data.cardNumber, 0, 40) ||
+    !isBoundedString(data.name, 1, 160) ||
+    !isBoundedString(data.employeeEmail, 0, 254) ||
+    data.employeeEmail !== data.employeeEmail.toLowerCase() ||
+    (data.employeeEmail !== '' && (data.employeeEmail.length < 3 || !EMAIL_REGEX.test(data.employeeEmail))) ||
+    !isBoundedString(data.position, 1, 160) ||
+    !isBoundedString(data.employmentStatus, 0, 80) ||
+    !isBoundedString(data.civilStatus, 0, 60) ||
+    !isBoundedString(data.entranceToDuty, 0, 80) ||
+    !isBoundedString(data.directorateOffice, 0, 120) ||
+    !isNonNegativeNumber(data.initialVlBalance) ||
+    !isNonNegativeNumber(data.initialSlBalance) ||
+    !isValidId(data.createdByUid) ||
+    data.updatedByUid !== auth.uid
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+
+  if (op === 'create') {
+    return data.createdByUid === auth.uid &&
+      data.createdAt === REQUEST_TIME &&
+      data.updatedAt === REQUEST_TIME
+      ? 'ALLOW'
+      : 'PERMISSION_DENIED';
+  }
+
+  if (!existingData) return 'PERMISSION_DENIED';
+  return data.createdByUid === existingData.createdByUid &&
+    data.createdAt === existingData.createdAt &&
+    data.updatedAt === REQUEST_TIME
+    ? 'ALLOW'
+    : 'PERMISSION_DENIED';
+}
+
+function evaluateLeaveEntryCreate(
+  auth: AuthContext | null,
+  adminsDb: Record<string, { email: string }>,
+  pathEmployeeId: string,
+  entryId: string,
+  data: Record<string, unknown>,
+  parentExists: boolean,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!isAdmin(auth, adminsDb) || !isValidId(pathEmployeeId) || !isValidId(entryId) || !auth) {
+    return 'PERMISSION_DENIED';
+  }
+  const required = [
+    'employeeId',
+    'year',
+    'period',
+    'particulars',
+    'vlEarned',
+    'vlDeduction',
+    'slEarned',
+    'slDeduction',
+    'createdByUid',
+    'updatedByUid',
+    'createdAt',
+    'updatedAt',
+  ];
+  const keys = Object.keys(data);
+  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    data.employeeId !== pathEmployeeId ||
+    !isBoundedString(data.year, 4, 10) ||
+    !isBoundedString(data.period, 1, 30) ||
+    !isBoundedString(data.particulars, 0, 200) ||
+    !isNonNegativeNumber(data.vlEarned) ||
+    !isNonNegativeNumber(data.vlDeduction) ||
+    !isNonNegativeNumber(data.slEarned) ||
+    !isNonNegativeNumber(data.slDeduction) ||
+    data.createdByUid !== auth.uid ||
+    data.updatedByUid !== auth.uid ||
+    data.createdAt !== REQUEST_TIME ||
+    data.updatedAt !== REQUEST_TIME ||
+    !parentExists
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+  return 'ALLOW';
+}
+
+test('firestore.rules file contains all RBAC and Eight Pillars primitives', () => {
+  assert.match(RULES_TEXT, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
+  assert.match(RULES_TEXT, /isBootstrappedAdmin/);
+  assert.match(RULES_TEXT, /isListedAdmin/);
+  assert.match(RULES_TEXT, /christiansuico678@gmail\.com/);
+  assert.match(RULES_TEXT, /isValidAdminRecord/);
+  assert.match(RULES_TEXT, /isValidEmployeeCard/);
+  assert.match(RULES_TEXT, /isValidLeaveEntryRecord/);
+  assert.match(RULES_TEXT, /affectedKeys\(\)\.hasOnly/);
+});
+
+test('Dirty Dozen 1-5: Auth, PII isolation, admin privilege escalation, primary admin protection', () => {
+  const primaryAuth: AuthContext = { uid: 'uid-primary', email: PRIMARY_ADMIN, emailVerified: true };
+  const coAdminAuth: AuthContext = { uid: 'uid-co', email: 'coadmin@gmail.com', emailVerified: true };
+  const empAuth: AuthContext = { uid: 'uid-emp', email: 'juan@gmail.com', emailVerified: true };
+  const adminsDb = {
+    [emailKey('coadmin@gmail.com')]: { email: 'coadmin@gmail.com' },
+  };
+
+  // 1. Unauthenticated read
+  assert.equal(evaluateUserRead(null, 'get', 'uid-primary'), 'PERMISSION_DENIED');
+  assert.equal(evaluateEmployeeRead(null, 'get', adminsDb, 'emp-1', { employeeEmail: 'juan@gmail.com' }), 'PERMISSION_DENIED');
+
+  // 2. Cross-user PII read
+  assert.equal(evaluateUserRead(empAuth, 'get', 'uid-primary'), 'PERMISSION_DENIED');
+
+  // 3. Blanket list on /users
+  assert.equal(evaluateUserRead(primaryAuth, 'list'), 'PERMISSION_DENIED');
+
+  // 4. Non-admin self-promotion on /admins
+  assert.equal(
+    evaluateAdminWrite(empAuth, 'create', emailKey('juan@gmail.com'), adminsDb, {
+      email: 'juan@gmail.com',
+      displayName: 'Juan',
+      addedByUid: empAuth.uid,
+      addedByEmail: empAuth.email,
+      createdAt: REQUEST_TIME,
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // 5. Primary admin removal blocked even for co-admin
+  assert.equal(
+    evaluateAdminWrite(coAdminAuth, 'delete', emailKey(PRIMARY_ADMIN), adminsDb, undefined, {
+      email: PRIMARY_ADMIN,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Positive: primary admin can add and remove co-admin
+  assert.equal(
+    evaluateAdminWrite(primaryAuth, 'create', emailKey('newadmin@gmail.com'), adminsDb, {
+      email: 'newadmin@gmail.com',
+      displayName: 'New Admin',
+      addedByUid: primaryAuth.uid,
+      addedByEmail: primaryAuth.email,
+      createdAt: REQUEST_TIME,
+      updatedAt: REQUEST_TIME,
+    }),
+    'ALLOW',
+  );
+  assert.equal(
+    evaluateAdminWrite(primaryAuth, 'delete', emailKey('coadmin@gmail.com'), adminsDb, undefined, {
+      email: 'coadmin@gmail.com',
+    }),
+    'ALLOW',
+  );
+});
+
+test('Dirty Dozen 6-12: Read-only self-view isolation, mutation blocking, ghost keys, timestamps, IDs', () => {
+  const coAdminAuth: AuthContext = { uid: 'uid-co', email: 'coadmin@gmail.com', emailVerified: true };
+  const juanAuth: AuthContext = { uid: 'uid-juan', email: 'juan@gmail.com', emailVerified: true };
+  const anaAuth: AuthContext = { uid: 'uid-ana', email: 'ana@gmail.com', emailVerified: true };
+  const adminsDb = {
+    [emailKey('coadmin@gmail.com')]: { email: 'coadmin@gmail.com' },
+  };
+
+  const validEmployee = {
+    cardNumber: '1',
+    name: 'DELA CRUZ, JUAN',
+    employeeEmail: 'juan@gmail.com',
+    position: 'CLERK III',
+    employmentStatus: 'Permanent',
+    civilStatus: 'Single',
+    entranceToDuty: '2025-01-01',
+    directorateOffice: 'NCR',
+    initialVlBalance: 5,
+    initialSlBalance: 5,
+    createdByUid: 'uid-co',
+    updatedByUid: 'uid-co',
+    createdAt: REQUEST_TIME,
+    updatedAt: REQUEST_TIME,
+  };
+
+  // 6. Employee Ana cannot view Juan's card or an unassigned card; Juan CAN view his own
+  assert.equal(evaluateEmployeeRead(anaAuth, 'get', adminsDb, 'emp-1', { employeeEmail: 'juan@gmail.com' }), 'PERMISSION_DENIED');
+  assert.equal(evaluateEmployeeRead(anaAuth, 'list', adminsDb, 'emp-2', { employeeEmail: '' }), 'PERMISSION_DENIED');
+  assert.equal(evaluateEmployeeRead(juanAuth, 'get', adminsDb, 'emp-1', { employeeEmail: 'juan@gmail.com' }), 'ALLOW');
+
+  // 7 & 8. Read-only employee Juan cannot update own card or create leave entry
+  assert.equal(
+    evaluateEmployeeWrite(juanAuth, 'update', adminsDb, 'emp-1', { ...validEmployee, initialVlBalance: 999, updatedByUid: juanAuth.uid }, validEmployee),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateLeaveEntryCreate(
+      juanAuth,
+      adminsDb,
+      'emp-1',
+      'entry-1',
+      {
+        employeeId: 'emp-1',
+        year: '2026',
+        period: '01/31',
+        particulars: 'VL',
+        vlEarned: 100,
+        vlDeduction: 0,
+        slEarned: 0,
+        slDeduction: 0,
+        createdByUid: juanAuth.uid,
+        updatedByUid: juanAuth.uid,
+        createdAt: REQUEST_TIME,
+        updatedAt: REQUEST_TIME,
+      },
+      true,
+    ),
+    'PERMISSION_DENIED',
+  );
+
+  // 9. Ghost key injection by admin
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', { ...validEmployee, isSuperAdmin: true }),
+    'PERMISSION_DENIED',
+  );
+
+  // 10. Forged timestamp / createdByUid spoofing
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', { ...validEmployee, createdAt: '2020-01-01' }),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', { ...validEmployee, createdByUid: 'someone-else' }),
+    'PERMISSION_DENIED',
+  );
+
+  // 11. ID poisoning & value poisoning
+  assert.equal(evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, '../bad', validEmployee), 'PERMISSION_DENIED');
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'update', adminsDb, 'emp-1', { ...validEmployee, initialVlBalance: -5 }, validEmployee),
+    'PERMISSION_DENIED',
+  );
+
+  // 12. Orphaned / cross-employee LeaveEntryRecord
+  assert.equal(
+    evaluateLeaveEntryCreate(
+      coAdminAuth,
+      adminsDb,
+      'empA',
+      'entry-1',
+      {
+        employeeId: 'empB',
+        year: '2026',
+        period: '01/31',
+        particulars: 'SL',
+        vlEarned: 0,
+        vlDeduction: 0,
+        slEarned: 0,
+        slDeduction: 1,
+        createdByUid: coAdminAuth.uid,
+        updatedByUid: coAdminAuth.uid,
+        createdAt: REQUEST_TIME,
+        updatedAt: REQUEST_TIME,
+      },
+      true,
+    ),
+    'PERMISSION_DENIED',
+  );
+
+  // Positive control: co-admin creates employee and entry
+  assert.equal(evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', validEmployee), 'ALLOW');
+  assert.equal(
+    evaluateLeaveEntryCreate(
+      coAdminAuth,
+      adminsDb,
+      'emp-1',
+      'entry-1',
+      {
+        employeeId: 'emp-1',
+        year: '2026',
+        period: '01/31',
+        particulars: 'SL',
+        vlEarned: 0,
+        vlDeduction: 0,
+        slEarned: 0,
+        slDeduction: 1,
+        createdByUid: coAdminAuth.uid,
+        updatedByUid: coAdminAuth.uid,
+        createdAt: REQUEST_TIME,
+        updatedAt: REQUEST_TIME,
+      },
+      true,
+    ),
+    'ALLOW',
+  );
+});

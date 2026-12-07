@@ -1,0 +1,539 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { CalendarDays, Plus, RotateCcw } from 'lucide-react';
+import type { EntryFormInput } from '../types/leave';
+import {
+  STANDARD_DAILY_CREDIT,
+  formatLeaveBalance,
+  parseLeaveInput,
+  previewNextBalance,
+  validateEntryForm,
+} from '../utils/leaveCalculator';
+import {
+  LEAVE_PRESET_OPTIONS,
+  calculateInclusiveLeaveDays,
+  formatPresetParticulars,
+  getLeavePresetById,
+  parseIsoDateParts,
+  type LeavePresetOption,
+} from '../utils/leavePresets';
+
+interface LeaveEntryFormProps {
+  currentVlBalance: number;
+  currentSlBalance: number;
+  defaultYear: string;
+  onAddEntry: (entry: {
+    year: string;
+    period: string;
+    particulars: string;
+    vl: { earned: number; deduction: number };
+    sl: { earned: number; deduction: number };
+  }) => void;
+}
+
+interface LeaveSchedule {
+  startDate: string;
+  endDate: string;
+  days: string;
+}
+
+const EMPTY_SCHEDULE: LeaveSchedule = {
+  startDate: '',
+  endDate: '',
+  days: '',
+};
+
+export function LeaveEntryForm({
+  currentVlBalance,
+  currentSlBalance,
+  defaultYear,
+  onAddEntry,
+}: LeaveEntryFormProps) {
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(LEAVE_PRESET_OPTIONS[0].id);
+  const [schedulesByPreset, setSchedulesByPreset] = useState<Record<string, LeaveSchedule>>({});
+  const [form, setForm] = useState<EntryFormInput>(() => ({
+    year: defaultYear || '2026',
+    period: '',
+    particulars: formatPresetParticulars(LEAVE_PRESET_OPTIONS[0], '', '', ''),
+    vlEarned: String(STANDARD_DAILY_CREDIT),
+    vlDeduction: '0',
+    slEarned: String(STANDARD_DAILY_CREDIT),
+    slDeduction: '0',
+  }));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      year: defaultYear || prev.year,
+    }));
+  }, [defaultYear]);
+
+  const activePreset = getLeavePresetById(selectedPresetId);
+  const activeSchedule = schedulesByPreset[selectedPresetId] ?? EMPTY_SCHEDULE;
+
+  const applyScheduleAndPreset = (
+    preset: LeavePresetOption,
+    schedule: LeaveSchedule,
+    syncYearAndPeriod: boolean,
+  ) => {
+    const startParts = parseIsoDateParts(schedule.startDate);
+
+    setForm((prev) => ({
+      ...prev,
+      year: syncYearAndPeriod && startParts ? startParts.year : prev.year,
+      period: syncYearAndPeriod && startParts ? startParts.mmdd : prev.period,
+      particulars: formatPresetParticulars(
+        preset,
+        schedule.startDate,
+        schedule.endDate,
+        schedule.days,
+      ),
+    }));
+
+    if (syncYearAndPeriod && startParts) {
+      setErrors((prev) => ({ ...prev, year: '', period: '' }));
+    }
+  };
+
+  const handleSelectPreset = (nextPresetId: string) => {
+    const nextPreset = getLeavePresetById(nextPresetId);
+    const nextSchedule = schedulesByPreset[nextPresetId] ?? EMPTY_SCHEDULE;
+    setSelectedPresetId(nextPresetId);
+    applyScheduleAndPreset(nextPreset, nextSchedule, Boolean(nextSchedule.startDate));
+  };
+
+  const updateActiveSchedule = (nextSchedule: LeaveSchedule, syncYearAndPeriod: boolean) => {
+    setSchedulesByPreset((prev) => ({
+      ...prev,
+      [selectedPresetId]: nextSchedule,
+    }));
+    applyScheduleAndPreset(activePreset, nextSchedule, syncYearAndPeriod);
+  };
+
+  const handleStartDateChange = (nextStart: string) => {
+    if (!nextStart) {
+      updateActiveSchedule({ ...activeSchedule, startDate: '', days: '' }, false);
+      return;
+    }
+
+    const nextEnd =
+      !activeSchedule.endDate || activeSchedule.endDate < nextStart
+        ? nextStart
+        : activeSchedule.endDate;
+    const computedDays = calculateInclusiveLeaveDays(nextStart, nextEnd);
+
+    updateActiveSchedule(
+      {
+        startDate: nextStart,
+        endDate: nextEnd,
+        days: computedDays > 0 ? String(computedDays) : '',
+      },
+      true,
+    );
+  };
+
+  const handleEndDateChange = (nextEnd: string) => {
+    if (!nextEnd) {
+      updateActiveSchedule({ ...activeSchedule, endDate: '', days: '' }, false);
+      return;
+    }
+
+    if (!activeSchedule.startDate) {
+      updateActiveSchedule(
+        {
+          startDate: '',
+          endDate: nextEnd,
+          days: '',
+        },
+        false,
+      );
+      return;
+    }
+
+    const computedDays = calculateInclusiveLeaveDays(activeSchedule.startDate, nextEnd);
+    updateActiveSchedule(
+      {
+        startDate: activeSchedule.startDate,
+        endDate: nextEnd,
+        days: computedDays > 0 ? String(computedDays) : '0',
+      },
+      false,
+    );
+  };
+
+  const handleClearSchedule = () => {
+    updateActiveSchedule(EMPTY_SCHEDULE, false);
+  };
+
+  const isDateRangeInvalid = Boolean(
+    activeSchedule.startDate &&
+      activeSchedule.endDate &&
+      activeSchedule.endDate < activeSchedule.startDate,
+  );
+
+  const vlEarnedNum = parseLeaveInput(form.vlEarned);
+  const vlDedNum = parseLeaveInput(form.vlDeduction);
+  const slEarnedNum = parseLeaveInput(form.slEarned);
+  const slDedNum = parseLeaveInput(form.slDeduction);
+
+  const previewVlBalance = previewNextBalance(currentVlBalance, vlEarnedNum, vlDedNum);
+  const previewSlBalance = previewNextBalance(currentSlBalance, slEarnedNum, slDedNum);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isDateRangeInvalid) {
+      return;
+    }
+    const validationErrors = validateEntryForm(form);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      return;
+    }
+
+    onAddEntry({
+      year: form.year.trim(),
+      period: form.period.trim(),
+      particulars: form.particulars.trim(),
+      vl: { earned: vlEarnedNum, deduction: vlDedNum },
+      sl: { earned: slEarnedNum, deduction: slDedNum },
+    });
+
+    setSchedulesByPreset((prev) => ({
+      ...prev,
+      [selectedPresetId]: EMPTY_SCHEDULE,
+    }));
+    setForm((prev) => ({
+      ...prev,
+      period: '',
+      particulars: formatPresetParticulars(activePreset, '', '', ''),
+      vlEarned: String(STANDARD_DAILY_CREDIT),
+      vlDeduction: '0',
+      slEarned: String(STANDARD_DAILY_CREDIT),
+      slDeduction: '0',
+    }));
+    setErrors({});
+  };
+
+  return (
+    <section
+      aria-label="Add Leave Card Entry"
+      className="no-print bg-white border border-slate-200 rounded-lg p-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Record Leave Entry</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Select a leave preset, pick start and end dates, and review earned credits and deductions.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="entry-preset" className="text-xs font-medium text-slate-600 whitespace-nowrap">
+            Preset:
+          </label>
+          <select
+            id="entry-preset"
+            value={selectedPresetId}
+            onChange={(e) => handleSelectPreset(e.target.value)}
+            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F] cursor-pointer"
+          >
+            {LEAVE_PRESET_OPTIONS.map((preset, index) => (
+              <option key={preset.id} value={preset.id}>
+                {index + 1}. {preset.label}
+                {preset.shortTerm ? ` (${preset.shortTerm})` : ''}
+              </option>
+            ))}
+          </select>
+          {activePreset.shortTerm && (
+            <span
+              data-testid="preset-short-term"
+              className="px-2 py-1 text-[11px] font-mono font-semibold text-[#1E3A5F] bg-[#1E3A5F]/[0.08] border border-[#1E3A5F]/20 rounded"
+            >
+              {activePreset.shortTerm}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
+        {/* Editable Date Range & Days on Leave for the selected Preset */}
+        <div className="p-3.5 bg-slate-50/80 border border-slate-200 rounded-md">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <CalendarDays className="w-3.5 h-3.5 text-[#1E3A5F]" aria-hidden="true" />
+              <span>
+                Leave Dates &amp; Duration —{' '}
+                <span className="text-[#1E3A5F]">
+                  {activePreset.label}
+                  {activePreset.shortTerm ? ` (${activePreset.shortTerm})` : ''}
+                </span>
+              </span>
+            </div>
+            {(activeSchedule.startDate || activeSchedule.endDate || activeSchedule.days) && (
+              <button
+                type="button"
+                onClick={handleClearSchedule}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded hover:bg-slate-100 hover:text-slate-900 hover:border-slate-400 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Clear dates</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-4">
+              <label htmlFor="leave-start-date" className="block text-xs font-medium text-slate-700 mb-1">
+                Start Date
+              </label>
+              <input
+                id="leave-start-date"
+                type="date"
+                value={activeSchedule.startDate}
+                onChange={(e) => handleStartDateChange(e.target.value)}
+                className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+              />
+            </div>
+
+            <div className="sm:col-span-4">
+              <label htmlFor="leave-end-date" className="block text-xs font-medium text-slate-700 mb-1">
+                End Date
+              </label>
+              <input
+                id="leave-end-date"
+                type="date"
+                min={activeSchedule.startDate || undefined}
+                value={activeSchedule.endDate}
+                onChange={(e) => handleEndDateChange(e.target.value)}
+                className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+              />
+            </div>
+
+            <div className="sm:col-span-4">
+              <label htmlFor="leave-days" className="block text-xs font-medium text-slate-700 mb-1">
+                Days on Leave
+              </label>
+              <input
+                id="leave-days"
+                type="text"
+                readOnly
+                aria-readonly="true"
+                value={activeSchedule.days}
+                className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-slate-50 text-slate-700 border border-slate-200 rounded-md cursor-default focus:outline-none"
+              />
+            </div>
+          </div>
+          {isDateRangeInvalid && (
+            <p className="mt-2 text-xs text-red-600">
+              End Date must be on or after Start Date.
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-2">
+            <label htmlFor="entry-year" className="block text-xs font-medium text-slate-700 mb-1">
+              Year <span className="text-red-600">*</span>
+            </label>
+            <input
+              id="entry-year"
+              type="text"
+              value={form.year}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, year: e.target.value }));
+                if (errors.year) setErrors((prev) => ({ ...prev, year: '' }));
+              }}
+              placeholder="2026"
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+            />
+            {errors.year && <p className="mt-1 text-xs text-red-600">{errors.year}</p>}
+          </div>
+
+          <div className="sm:col-span-3">
+            <label htmlFor="entry-period" className="block text-xs font-medium text-slate-700 mb-1">
+              Period (MM/DD) <span className="text-red-600">*</span>
+            </label>
+            <input
+              id="entry-period"
+              type="text"
+              value={form.period}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, period: e.target.value }));
+                if (errors.period) setErrors((prev) => ({ ...prev, period: '' }));
+              }}
+              placeholder="e.g. 04/30"
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+            />
+            {errors.period && <p className="mt-1 text-xs text-red-600">{errors.period}</p>}
+          </div>
+
+          <div className="sm:col-span-7">
+            <label htmlFor="entry-particulars" className="block text-xs font-medium text-slate-700 mb-1">
+              Particulars
+            </label>
+            <input
+              id="entry-particulars"
+              type="text"
+              readOnly
+              aria-readonly="true"
+              value={form.particulars}
+              className="w-full px-3 py-2 text-sm bg-slate-50 text-slate-700 border border-slate-200 rounded-md cursor-default focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Vacation Leave Inputs + Live Balance Preview */}
+          <div className="p-4 bg-slate-50/80 border border-slate-200 rounded-md space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold tracking-wide text-[#1E3A5F] uppercase">
+                Vacation Leave
+              </h3>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                Prev: {formatLeaveBalance(currentVlBalance)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label htmlFor="vl-earned" className="block text-xs font-medium text-slate-700 mb-1">
+                  EARNED
+                </label>
+                <input
+                  id="vl-earned"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={form.vlEarned}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, vlEarned: e.target.value }));
+                    if (errors.vlEarned) setErrors((prev) => ({ ...prev, vlEarned: '' }));
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="vl-deduction" className="block text-xs font-medium text-slate-700 mb-1">
+                  Absence Undertime (Ded.)
+                </label>
+                <input
+                  id="vl-deduction"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={form.vlDeduction}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, vlDeduction: e.target.value }));
+                    if (errors.vlDeduction) setErrors((prev) => ({ ...prev, vlDeduction: '' }));
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                />
+              </div>
+
+              <div className="px-3 py-2 bg-white border border-slate-200 rounded-md">
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Auto BALANCE
+                </span>
+                <span
+                  data-testid="preview-vl-balance"
+                  className={`block text-base font-mono font-semibold tabular-nums ${
+                    previewVlBalance < 0 ? 'text-red-600' : 'text-[#1E3A5F]'
+                  }`}
+                >
+                  {formatLeaveBalance(previewVlBalance)}
+                </span>
+              </div>
+            </div>
+            {(errors.vlEarned || errors.vlDeduction) && (
+              <div className="space-y-0.5">
+                {errors.vlEarned && <p className="text-xs text-red-600">{errors.vlEarned}</p>}
+                {errors.vlDeduction && <p className="text-xs text-red-600">{errors.vlDeduction}</p>}
+              </div>
+            )}
+          </div>
+
+          {/* Sick Leave Inputs + Live Balance Preview */}
+          <div className="p-4 bg-slate-50/80 border border-slate-200 rounded-md space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold tracking-wide text-emerald-800 uppercase">
+                Sick Leave
+              </h3>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                Prev: {formatLeaveBalance(currentSlBalance)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label htmlFor="sl-earned" className="block text-xs font-medium text-slate-700 mb-1">
+                  EARNED
+                </label>
+                <input
+                  id="sl-earned"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={form.slEarned}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, slEarned: e.target.value }));
+                    if (errors.slEarned) setErrors((prev) => ({ ...prev, slEarned: '' }));
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sl-deduction" className="block text-xs font-medium text-slate-700 mb-1">
+                  Absence Undertime (Ded.)
+                </label>
+                <input
+                  id="sl-deduction"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={form.slDeduction}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, slDeduction: e.target.value }));
+                    if (errors.slDeduction) setErrors((prev) => ({ ...prev, slDeduction: '' }));
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
+                />
+              </div>
+
+              <div className="px-3 py-2 bg-white border border-slate-200 rounded-md">
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Auto BALANCE
+                </span>
+                <span
+                  data-testid="preview-sl-balance"
+                  className={`block text-base font-mono font-semibold tabular-nums ${
+                    previewSlBalance < 0 ? 'text-red-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatLeaveBalance(previewSlBalance)}
+                </span>
+              </div>
+            </div>
+            {(errors.slEarned || errors.slDeduction) && (
+              <div className="space-y-0.5">
+                {errors.slEarned && <p className="text-xs text-red-600">{errors.slEarned}</p>}
+                {errors.slDeduction && <p className="text-xs text-red-600">{errors.slDeduction}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end">
+          <button
+            type="submit"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1E3A5F] rounded-md hover:bg-[#294973] active:bg-[#162D4A] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>Add Entry to Leave Card</span>
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

@@ -1,0 +1,81 @@
+export interface LeaveSectionInput {
+  earned: number;
+  deduction: number;
+}
+
+export interface LeaveEntry {
+  id: string;
+  year: string;
+  period: string;
+  particulars: string;
+  vl: LeaveSectionInput;
+  sl: LeaveSectionInput;
+  createdAt: string;
+}
+
+export interface Employee {
+  id: string;
+  cardNumber: string;
+  name: string;
+  employeeEmail?: string;
+  position: string;
+  employmentStatus: string;
+  civilStatus: string;
+  entranceToDuty: string;
+  directorateOffice: string;
+  initialVlBalance: number;
+  initialSlBalance: number;
+  entries: LeaveEntry[];
+  createdAt: string;
+}
+
+export interface ComputedLeaveRow extends LeaveEntry {
+  vlBalance: number;
+  slBalance: number;
+  vlPreviousBalance: number;
+  slPreviousBalance: number;
+}
+
+export interface LeaveBalanceSummary {
+  vlBalance: number;
+  slBalance: number;
+  totalVlEarned: number;
+  totalVlDeduction: number;
+  totalSlEarned: number;
+  totalSlDeduction: number;
+}
+
+export interface EmployeeFormInput {
+  cardNumber: string;
+  name: string;
+  employeeEmail?: string;
+  position: string;
+  employmentStatus: string;
+  civilStatus: string;
+  entranceToDuty: string;
+  directorateOffice: string;
+  initialVlBalance: string;
+  initialSlBalance: string;
+}
+
+export interface EntryFormInput {
+  year: string;
+  period: string;
+  particulars: string;
+  vlEarned: string;
+  vlDeduction: string;
+  slEarned: string;
+  slDeduction: string;
+}
+
+export type UserAccessRole = 'admin' | 'employee' | 'unauthorized';
+
+export interface AdminRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  addedByUid: string;
+  addedByEmail: string;
+  isPrimary: boolean;
+  createdAt: string;
+}

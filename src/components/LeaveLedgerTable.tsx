@@ -1,0 +1,612 @@
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Check, Pencil, Trash2, X } from 'lucide-react';
+import type { ComputedLeaveRow, LeaveEntry } from '../types/leave';
+import {
+  formatLeaveBalance,
+  formatLeaveDelta,
+  parseLeaveInput,
+  previewNextBalance,
+} from '../utils/leaveCalculator';
+
+interface LeaveLedgerTableProps {
+  initialVlBalance: number;
+  initialSlBalance: number;
+  rows: ComputedLeaveRow[];
+  readOnly?: boolean;
+  onUpdateEntry: (id: string, updated: Omit<LeaveEntry, 'id' | 'createdAt'>) => void;
+  onDeleteEntry: (id: string) => void;
+}
+
+interface EditDraft {
+  year: string;
+  period: string;
+  particulars: string;
+  vlEarned: string;
+  vlDeduction: string;
+  slEarned: string;
+  slDeduction: string;
+}
+
+export function LeaveLedgerTable({
+  initialVlBalance,
+  initialSlBalance,
+  rows,
+  readOnly = false,
+  onUpdateEntry,
+  onDeleteEntry,
+}: LeaveLedgerTableProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<EditDraft | null>(null);
+  const [pendingDeleteRow, setPendingDeleteRow] = useState<ComputedLeaveRow | null>(null);
+
+  useEffect(() => {
+    if (!pendingDeleteRow) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingDeleteRow(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingDeleteRow]);
+
+  const startEdit = (row: ComputedLeaveRow) => {
+    setEditingId(row.id);
+    setDraft({
+      year: row.year,
+      period: row.period,
+      particulars: row.particulars,
+      vlEarned: String(row.vl.earned),
+      vlDeduction: String(row.vl.deduction),
+      slEarned: String(row.sl.earned),
+      slDeduction: String(row.sl.deduction),
+    });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraft(null);
+  };
+
+  const saveEdit = (id: string) => {
+    if (!draft) return;
+    if (!draft.period.trim() || !draft.year.trim()) return;
+
+    onUpdateEntry(id, {
+      year: draft.year.trim(),
+      period: draft.period.trim(),
+      particulars: draft.particulars.trim(),
+      vl: {
+        earned: Math.max(0, parseLeaveInput(draft.vlEarned)),
+        deduction: Math.max(0, parseLeaveInput(draft.vlDeduction)),
+      },
+      sl: {
+        earned: Math.max(0, parseLeaveInput(draft.slEarned)),
+        deduction: Math.max(0, parseLeaveInput(draft.slDeduction)),
+      },
+    });
+    setEditingId(null);
+    setDraft(null);
+  };
+
+  let lastRenderedYear: string | null = null;
+
+  return (
+    <section
+      aria-label="Employee Leave Card Ledger"
+      className="bg-white border border-slate-200 rounded-lg overflow-hidden"
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            {/* Group Header Row matching NFA Leave Card */}
+            <tr className="bg-slate-100 text-slate-900 border-b border-slate-300">
+              <th
+                rowSpan={2}
+                scope="col"
+                className="px-3 py-2.5 text-left font-bold tracking-wide uppercase border-r border-slate-300 w-20"
+              >
+                PERIOD
+              </th>
+              <th
+                rowSpan={2}
+                scope="col"
+                className="px-3 py-2.5 text-left font-bold tracking-wide uppercase border-r border-slate-300 min-w-[140px]"
+              >
+                PARTICULARS
+              </th>
+              <th
+                colSpan={5}
+                scope="colgroup"
+                className="px-2 py-2 text-center font-bold tracking-wider uppercase border-r border-slate-300 bg-[#1E3A5F]/[0.06] text-[#1E3A5F]"
+              >
+                VACATION LEAVE
+              </th>
+              <th
+                colSpan={5}
+                scope="colgroup"
+                className="px-2 py-2 text-center font-bold tracking-wider uppercase border-r border-slate-300 bg-emerald-700/[0.06] text-emerald-900"
+              >
+                SICK LEAVE
+              </th>
+              {!readOnly && (
+                <th
+                  rowSpan={2}
+                  scope="col"
+                  className="no-print px-2.5 py-2.5 text-center font-bold tracking-wide uppercase w-20"
+                >
+                  Actions
+                </th>
+              )}
+            </tr>
+
+            {/* Sub-column Header Row */}
+            <tr className="bg-slate-50 text-slate-700 border-b-2 border-slate-300 text-[11px]">
+              {/* Vacation Leave 5 sub-columns */}
+              <th scope="col" className="px-2.5 py-2 text-right font-semibold border-r border-slate-200 w-16">
+                EARNED
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-right font-semibold border-r border-slate-200 leading-tight w-24"
+                title="Deductions subtracted from Vacation Leave Balance"
+              >
+                Absence Undertime W/Pay
+              </th>
+              <th scope="col" className="px-2.5 py-2 text-right font-bold border-r border-slate-200 text-[#1E3A5F] w-20">
+                BALANCE
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-center font-medium text-slate-400 border-r border-slate-200 leading-tight w-24"
+                title="Left blank for the meantime"
+              >
+                Absence Undertime W/O Pay
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-center font-medium text-slate-400 border-r border-slate-300 w-20"
+                title="Left blank for the meantime"
+              >
+                REMARKS
+              </th>
+
+              {/* Sick Leave 5 sub-columns */}
+              <th scope="col" className="px-2.5 py-2 text-right font-semibold border-r border-slate-200 w-16">
+                EARNED
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-right font-semibold border-r border-slate-200 leading-tight w-24"
+                title="Deductions subtracted from Sick Leave Balance"
+              >
+                Absence Undertime W/Pay
+              </th>
+              <th scope="col" className="px-2.5 py-2 text-right font-bold border-r border-slate-200 text-emerald-800 w-20">
+                BALANCE
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-center font-medium text-slate-400 border-r border-slate-200 leading-tight w-24"
+                title="Left blank for the meantime"
+              >
+                Absence Undertime W/O Pay
+              </th>
+              <th
+                scope="col"
+                className="px-2 py-2 text-center font-medium text-slate-400 border-r border-slate-300 w-20"
+                title="Left blank for the meantime"
+              >
+                REMARKS
+              </th>
+            </tr>
+          </thead>
+
+          <tbody className="divide-y divide-slate-200">
+            {/* Balance Brought Forward Row */}
+            <tr className="bg-slate-50/70 font-medium text-slate-700">
+              <td className="px-3 py-2 font-mono tabular-nums border-r border-slate-200 text-slate-500">
+                {rows[0]?.year || '—'}
+              </td>
+              <td className="px-3 py-2 font-semibold tracking-wide border-r border-slate-300">
+                BAL. BROUGHT FORWARD:
+              </td>
+              <td className="px-2.5 py-2 text-right font-mono tabular-nums border-r border-slate-200" />
+              <td className="px-2 py-2 text-right font-mono tabular-nums border-r border-slate-200" />
+              <td
+                data-testid="opening-vl-balance"
+                className="px-2.5 py-2 text-right font-mono font-semibold tabular-nums border-r border-slate-200 text-[#1E3A5F]"
+              >
+                {formatLeaveBalance(initialVlBalance)}
+              </td>
+              <td className="px-2 py-2 border-r border-slate-200 bg-slate-50/40" />
+              <td className="px-2 py-2 border-r border-slate-300 bg-slate-50/40" />
+
+              <td className="px-2.5 py-2 text-right font-mono tabular-nums border-r border-slate-200" />
+              <td className="px-2 py-2 text-right font-mono tabular-nums border-r border-slate-200" />
+              <td
+                data-testid="opening-sl-balance"
+                className="px-2.5 py-2 text-right font-mono font-semibold tabular-nums border-r border-slate-200 text-emerald-800"
+              >
+                {formatLeaveBalance(initialSlBalance)}
+              </td>
+              <td className="px-2 py-2 border-r border-slate-200 bg-slate-50/40" />
+              <td className="px-2 py-2 border-r border-slate-300 bg-slate-50/40" />
+              {!readOnly && <td className="no-print px-2 py-2" />}
+            </tr>
+
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={readOnly ? 12 : 13} className="px-6 py-10 text-center text-sm text-slate-500">
+                  {readOnly
+                    ? 'No leave transactions have been recorded on your leave card yet.'
+                    : 'No leave transactions logged yet. Use the form above to record the first entry with standard 1.25 credits or deductions.'}
+                </td>
+              </tr>
+            ) : (
+              rows.map((row) => {
+                const showYearBanner = row.year !== lastRenderedYear;
+                lastRenderedYear = row.year;
+                const isEditing = !readOnly && editingId === row.id && draft !== null;
+
+                const editVlPreview = isEditing
+                  ? previewNextBalance(
+                      row.vlPreviousBalance,
+                      parseLeaveInput(draft.vlEarned),
+                      parseLeaveInput(draft.vlDeduction),
+                    )
+                  : row.vlBalance;
+
+                const editSlPreview = isEditing
+                  ? previewNextBalance(
+                      row.slPreviousBalance,
+                      parseLeaveInput(draft.slEarned),
+                      parseLeaveInput(draft.slDeduction),
+                    )
+                  : row.slBalance;
+
+                return (
+                  <FragmentRow
+                    key={row.id}
+                    row={row}
+                    readOnly={readOnly}
+                    showYearBanner={showYearBanner}
+                    isEditing={isEditing}
+                    draft={draft}
+                    editVlPreview={editVlPreview}
+                    editSlPreview={editSlPreview}
+                    onDraftChange={setDraft}
+                    onStartEdit={() => startEdit(row)}
+                    onSaveEdit={() => saveEdit(row.id)}
+                    onCancelEdit={cancelEdit}
+                    onDelete={() => setPendingDeleteRow(row)}
+                  />
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {pendingDeleteRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-entry-modal-title"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden">
+            <div className="flex items-start gap-3 px-6 py-4 border-b border-slate-200 bg-slate-50">
+              <div className="p-2 bg-red-50 text-red-600 rounded-md shrink-0">
+                <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 id="delete-entry-modal-title" className="text-base font-semibold text-slate-900">
+                  Delete Leave Entry?
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  This will remove the selected row and automatically recalculate subsequent balances.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingDeleteRow(null)}
+                aria-label="Close confirmation"
+                className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="px-6 py-4 space-y-3 text-sm">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-1">
+                <p className="font-medium text-slate-900">
+                  <span className="font-mono tabular-nums">{pendingDeleteRow.year}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-mono tabular-nums">{pendingDeleteRow.period}</span>
+                  {pendingDeleteRow.particulars && (
+                    <>
+                      <span aria-hidden="true"> — </span>
+                      <span>{pendingDeleteRow.particulars}</span>
+                    </>
+                  )}
+                </p>
+                <p className="text-xs font-mono tabular-nums text-slate-600">
+                  VL Earned: {formatLeaveDelta(pendingDeleteRow.vl.earned) || '0'} · VL Ded:{' '}
+                  {formatLeaveDelta(pendingDeleteRow.vl.deduction) || '0'} | SL Earned:{' '}
+                  {formatLeaveDelta(pendingDeleteRow.sl.earned) || '0'} · SL Ded:{' '}
+                  {formatLeaveDelta(pendingDeleteRow.sl.deduction) || '0'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50/60">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteRow(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 hover:text-slate-900 hover:border-slate-400 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idToDelete = pendingDeleteRow.id;
+                  setPendingDeleteRow(null);
+                  if (editingId === idToDelete) {
+                    setEditingId(null);
+                    setDraft(null);
+                  }
+                  onDeleteEntry(idToDelete);
+                }}
+                className="px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface FragmentRowProps {
+  row: ComputedLeaveRow;
+  readOnly: boolean;
+  showYearBanner: boolean;
+  isEditing: boolean;
+  draft: EditDraft | null;
+  editVlPreview: number;
+  editSlPreview: number;
+  onDraftChange: (draft: EditDraft) => void;
+  onStartEdit: () => void;
+  onSaveEdit: () => void;
+  onCancelEdit: () => void;
+  onDelete: () => void;
+}
+
+function FragmentRow({
+  row,
+  readOnly,
+  showYearBanner,
+  isEditing,
+  draft,
+  editVlPreview,
+  editSlPreview,
+  onDraftChange,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onDelete,
+}: FragmentRowProps) {
+  return (
+    <>
+      {showYearBanner && (
+        <tr className="bg-emerald-50/70 border-y border-emerald-200/80">
+          <td className="px-3 py-1 font-mono font-bold tabular-nums text-emerald-900 border-r border-slate-200">
+            {row.year}
+          </td>
+          <td colSpan={11} className="px-3 py-1 text-[11px] font-medium text-emerald-800 border-r border-slate-300">
+            Calendar Year {row.year}
+          </td>
+          {!readOnly && <td className="no-print px-2 py-1" />}
+        </tr>
+      )}
+
+      <tr
+        data-testid={`ledger-row-${row.id}`}
+        className={`transition-colors ${
+          isEditing ? 'bg-amber-50/50' : 'hover:bg-slate-50/90'
+        }`}
+      >
+        {/* PERIOD */}
+        <td className="px-3 py-2 font-mono tabular-nums text-slate-800 border-r border-slate-200 whitespace-nowrap">
+          {isEditing && draft ? (
+            <input
+              type="text"
+              aria-label="Edit period"
+              value={draft.period}
+              onChange={(e) => onDraftChange({ ...draft, period: e.target.value })}
+              className="w-16 px-1.5 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            row.period
+          )}
+        </td>
+
+        {/* PARTICULARS */}
+        <td className="px-3 py-2 text-slate-800 border-r border-slate-300">
+          {isEditing && draft ? (
+            <input
+              type="text"
+              aria-label="Edit particulars"
+              value={draft.particulars}
+              onChange={(e) => onDraftChange({ ...draft, particulars: e.target.value })}
+              className="w-full min-w-[110px] px-1.5 py-1 text-xs border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            row.particulars || <span className="text-slate-300">—</span>
+          )}
+        </td>
+
+        {/* VACATION LEAVE: EARNED */}
+        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-800 border-r border-slate-200">
+          {isEditing && draft ? (
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              aria-label="Edit Vacation Leave Earned"
+              value={draft.vlEarned}
+              onChange={(e) => onDraftChange({ ...draft, vlEarned: e.target.value })}
+              className="w-16 px-1.5 py-1 text-xs text-right font-mono border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            formatLeaveDelta(row.vl.earned)
+          )}
+        </td>
+
+        {/* VACATION LEAVE: ABSENCE UNDERTIME W/PAY */}
+        <td className="px-2 py-2 text-right font-mono tabular-nums text-red-700 border-r border-slate-200">
+          {isEditing && draft ? (
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              aria-label="Edit Vacation Leave Deduction"
+              value={draft.vlDeduction}
+              onChange={(e) => onDraftChange({ ...draft, vlDeduction: e.target.value })}
+              className="w-16 px-1.5 py-1 text-xs text-right font-mono border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            formatLeaveDelta(row.vl.deduction)
+          )}
+        </td>
+
+        {/* VACATION LEAVE: BALANCE */}
+        <td
+          data-testid="row-vl-balance"
+          className={`px-2.5 py-2 text-right font-mono font-semibold tabular-nums border-r border-slate-200 ${
+            editVlPreview < 0 ? 'text-red-600' : 'text-[#1E3A5F]'
+          }`}
+        >
+          {formatLeaveBalance(editVlPreview)}
+        </td>
+
+        {/* VACATION LEAVE: W/O PAY (BLANK FOR NOW) */}
+        <td
+          data-testid="row-vl-wopay-blank"
+          className="px-2 py-2 border-r border-slate-200 bg-slate-50/40"
+        />
+
+        {/* VACATION LEAVE: REMARKS (BLANK FOR NOW) */}
+        <td
+          data-testid="row-vl-remarks-blank"
+          className="px-2 py-2 border-r border-slate-300 bg-slate-50/40"
+        />
+
+        {/* SICK LEAVE: EARNED */}
+        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-800 border-r border-slate-200">
+          {isEditing && draft ? (
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              aria-label="Edit Sick Leave Earned"
+              value={draft.slEarned}
+              onChange={(e) => onDraftChange({ ...draft, slEarned: e.target.value })}
+              className="w-16 px-1.5 py-1 text-xs text-right font-mono border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            formatLeaveDelta(row.sl.earned)
+          )}
+        </td>
+
+        {/* SICK LEAVE: ABSENCE UNDERTIME W/PAY */}
+        <td className="px-2 py-2 text-right font-mono tabular-nums text-red-700 border-r border-slate-200">
+          {isEditing && draft ? (
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              aria-label="Edit Sick Leave Deduction"
+              value={draft.slDeduction}
+              onChange={(e) => onDraftChange({ ...draft, slDeduction: e.target.value })}
+              className="w-16 px-1.5 py-1 text-xs text-right font-mono border border-slate-300 rounded bg-white"
+            />
+          ) : (
+            formatLeaveDelta(row.sl.deduction)
+          )}
+        </td>
+
+        {/* SICK LEAVE: BALANCE */}
+        <td
+          data-testid="row-sl-balance"
+          className={`px-2.5 py-2 text-right font-mono font-semibold tabular-nums border-r border-slate-200 ${
+            editSlPreview < 0 ? 'text-red-600' : 'text-emerald-800'
+          }`}
+        >
+          {formatLeaveBalance(editSlPreview)}
+        </td>
+
+        {/* SICK LEAVE: W/O PAY (BLANK FOR NOW) */}
+        <td
+          data-testid="row-sl-wopay-blank"
+          className="px-2 py-2 border-r border-slate-200 bg-slate-50/40"
+        />
+
+        {/* SICK LEAVE: REMARKS (BLANK FOR NOW) */}
+        <td
+          data-testid="row-sl-remarks-blank"
+          className="px-2 py-2 border-r border-slate-300 bg-slate-50/40"
+        />
+
+        {/* ACTIONS */}
+        {!readOnly && (
+          <td className="no-print px-2 py-1.5 text-center whitespace-nowrap">
+            {isEditing ? (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onSaveEdit}
+                  aria-label={`Save row ${row.period}`}
+                  className="p-1 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelEdit}
+                  aria-label={`Cancel editing row ${row.period}`}
+                  className="p-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onStartEdit}
+                  aria-label={`Edit entry ${row.period} ${row.particulars}`}
+                  className="p-1 text-slate-500 hover:text-[#1E3A5F] hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  aria-label={`Delete entry ${row.period} ${row.particulars}`}
+                  className="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </td>
+        )}
+      </tr>
+    </>
+  );
+}

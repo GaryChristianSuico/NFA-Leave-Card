@@ -1,0 +1,600 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { SEED_EMPLOYEES } from '../data/seedEmployees';
+import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from '../types/leave';
+import { OperationType, db, handleFirestoreError } from './firebase';
+import {
+  type EmployeeInputPayload,
+  type EntryInputPayload,
+  buildAdminCreateFields,
+  buildEmployeeCreateFields,
+  buildEmployeeUpdateFields,
+  buildLeaveEntryCreateFields,
+  buildLeaveEntryUpdateFields,
+  buildUserAccountFields,
+  emailToAdminDocId,
+  isPrimaryAdminEmail,
+  isValidEmailAddress,
+  mapStoredDocsToAdmins,
+  mapStoredDocsToEmployees,
+  normalizeEmail,
+  resolveUserAccessRole,
+  sanitizeFirestoreId,
+} from './firestorePayloads';
+
+function createDocId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return sanitizeFirestoreId(`${prefix}-${crypto.randomUUID()}`, prefix);
+  }
+  return sanitizeFirestoreId(
+    `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    prefix,
+  );
+}
+
+export async function syncUserAccountOnLogin(user: User): Promise<void> {
+  const userPath = `users/${user.uid}`;
+  const userRef = doc(db, 'users', user.uid);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  const profileFields = buildUserAccountFields({
+    uid: user.uid,
+    displayName: user.displayName,
+    email: user.email,
+    photoURL: user.photoURL,
+  });
+
+  if (!existingSnap.exists()) {
+    try {
+      await setDoc(userRef, {
+        ...profileFields,
+        createdAt: serverTimestamp(),
+        lastLoginAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+    return;
+  }
+
+  try {
+    await updateDoc(userRef, {
+      displayName: profileFields.displayName,
+      email: profileFields.email,
+      photoURL: profileFields.photoURL,
+      lastLoginAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}
+
+async function checkIsListedAdmin(email: string): Promise<boolean> {
+  if (!email) return false;
+  if (isPrimaryAdminEmail(email)) return true;
+
+  const adminId = emailToAdminDocId(email);
+  const adminPath = `admins/${adminId}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', adminId));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, adminPath);
+  }
+}
+
+async function fetchEntriesForEmployees(
+  employeeDocs: Array<{ id: string; data: Record<string, unknown> }>,
+): Promise<Employee[]> {
+  const entriesEntries = await Promise.all(
+    employeeDocs.map(async ({ id }) => {
+      const entriesPath = `employees/${id}/entries`;
+      try {
+        const entriesQuery = query(collection(db, 'employees', id, 'entries'), limit(500));
+        const entriesSnap = await getDocs(entriesQuery);
+        return [
+          id,
+          entriesSnap.docs.map((entrySnap) => ({
+            id: entrySnap.id,
+            data: entrySnap.data() as Record<string, unknown>,
+          })),
+        ] as const;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, entriesPath);
+      }
+    }),
+  );
+
+  const entriesByEmployeeId = Object.fromEntries(entriesEntries);
+  return mapStoredDocsToEmployees(employeeDocs, entriesByEmployeeId);
+}
+
+async function migrateLegacyUserEmployeesIfAny(adminUid: string): Promise<Employee[]> {
+  const legacyPath = `users/${adminUid}/employees`;
+  let legacyEmpSnap;
+  try {
+    const legacyQuery = query(
+      collection(db, 'users', adminUid, 'employees'),
+      where('ownerId', '==', adminUid),
+      limit(100),
+    );
+    legacyEmpSnap = await getDocs(legacyQuery);
+  } catch {
+    return [];
+  }
+
+  if (legacyEmpSnap.empty) {
+    return [];
+  }
+
+  const batch = writeBatch(db);
+  for (const empDoc of legacyEmpSnap.docs) {
+    const empData = empDoc.data() as Record<string, unknown>;
+    const newEmpRef = doc(db, 'employees', empDoc.id);
+    const empPayload = buildEmployeeCreateFields(adminUid, {
+      cardNumber: String(empData.cardNumber ?? ''),
+      name: String(empData.name ?? ''),
+      employeeEmail: '',
+      position: String(empData.position ?? ''),
+      employmentStatus: String(empData.employmentStatus ?? ''),
+      civilStatus: String(empData.civilStatus ?? ''),
+      entranceToDuty: String(empData.entranceToDuty ?? ''),
+      directorateOffice: String(empData.directorateOffice ?? ''),
+      initialVlBalance: Number(empData.initialVlBalance ?? 0),
+      initialSlBalance: Number(empData.initialSlBalance ?? 0),
+    });
+
+    batch.set(newEmpRef, {
+      ...empPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      const legacyEntriesSnap = await getDocs(
+        query(
+          collection(db, 'users', adminUid, 'employees', empDoc.id, 'entries'),
+          where('ownerId', '==', adminUid),
+          limit(500),
+        ),
+      );
+      for (const entryDoc of legacyEntriesSnap.docs) {
+        const entryData = entryDoc.data() as Record<string, unknown>;
+        const newEntryRef = doc(db, 'employees', empDoc.id, 'entries', entryDoc.id);
+        const entryPayload = buildLeaveEntryCreateFields(adminUid, empDoc.id, {
+          year: String(entryData.year ?? ''),
+          period: String(entryData.period ?? ''),
+          particulars: String(entryData.particulars ?? ''),
+          vl: {
+            earned: Number(entryData.vlEarned ?? 0),
+            deduction: Number(entryData.vlDeduction ?? 0),
+          },
+          sl: {
+            earned: Number(entryData.slEarned ?? 0),
+            deduction: Number(entryData.slDeduction ?? 0),
+          },
+        });
+        batch.set(newEntryRef, {
+          ...entryPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.delete(entryDoc.ref);
+      }
+    } catch {
+      // Skip legacy entry fetch errors gracefully
+    }
+
+    batch.delete(empDoc.ref);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, legacyPath);
+  }
+
+  const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
+  const employeeDocs = empSnap.docs.map((docSnap) => ({
+    id: docSnap.id,
+    data: docSnap.data() as Record<string, unknown>,
+  }));
+  return fetchEntriesForEmployees(employeeDocs);
+}
+
+export async function loadSessionAccessAndEmployees(user: User): Promise<{
+  role: UserAccessRole;
+  employees: Employee[];
+  admins: AdminRecord[];
+}> {
+  const email = normalizeEmail(user.email);
+  const isAdmin = await checkIsListedAdmin(email);
+
+  if (isAdmin) {
+    let empSnap;
+    try {
+      empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'employees');
+    }
+
+    let employees: Employee[];
+    if (empSnap.empty) {
+      employees = await migrateLegacyUserEmployeesIfAny(user.uid);
+    } else {
+      const employeeDocs = empSnap.docs.map((docSnap) => ({
+        id: docSnap.id,
+        data: docSnap.data() as Record<string, unknown>,
+      }));
+      employees = await fetchEntriesForEmployees(employeeDocs);
+    }
+
+    const admins = await fetchAdminsList();
+    return {
+      role: 'admin',
+      employees,
+      admins,
+    };
+  }
+
+  let matchedEmpSnap;
+  try {
+    const selfQuery = query(
+      collection(db, 'employees'),
+      where('employeeEmail', '==', email),
+      limit(10),
+    );
+    matchedEmpSnap = await getDocs(selfQuery);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'employees');
+  }
+
+  const matchedDocs = matchedEmpSnap.docs.map((docSnap) => ({
+    id: docSnap.id,
+    data: docSnap.data() as Record<string, unknown>,
+  }));
+
+  const role = resolveUserAccessRole({
+    email,
+    hasAdminDoc: false,
+    matchedEmployeesCount: matchedDocs.length,
+  });
+
+  if (role === 'unauthorized') {
+    return {
+      role: 'unauthorized',
+      employees: [],
+      admins: [],
+    };
+  }
+
+  const employees = await fetchEntriesForEmployees(matchedDocs);
+  return {
+    role: 'employee',
+    employees,
+    admins: [],
+  };
+}
+
+export async function fetchAdminsList(): Promise<AdminRecord[]> {
+  try {
+    const adminsSnap = await getDocs(query(collection(db, 'admins'), limit(100)));
+    const adminDocs = adminsSnap.docs.map((d) => ({
+      id: d.id,
+      data: d.data() as Record<string, unknown>,
+    }));
+    return mapStoredDocsToAdmins(adminDocs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'admins');
+  }
+}
+
+export async function addAdminInFirestore(
+  currentUser: User,
+  targetEmail: string,
+  displayName = '',
+): Promise<AdminRecord[]> {
+  const normalized = normalizeEmail(targetEmail);
+  if (!isValidEmailAddress(normalized)) {
+    throw new Error('Please enter a valid Google email address.');
+  }
+  if (isPrimaryAdminEmail(normalized)) {
+    throw new Error('This email is already the primary administrator.');
+  }
+
+  const adminId = emailToAdminDocId(normalized);
+  const adminPath = `admins/${adminId}`;
+  const adminRef = doc(db, 'admins', adminId);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(adminRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, adminPath);
+  }
+
+  if (existingSnap.exists()) {
+    throw new Error('This email address already has administrator access.');
+  }
+
+  const payload = buildAdminCreateFields({
+    email: normalized,
+    displayName,
+    addedByUid: currentUser.uid,
+    addedByEmail: currentUser.email ?? '',
+  });
+
+  try {
+    await setDoc(adminRef, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, adminPath);
+  }
+
+  return fetchAdminsList();
+}
+
+export async function removeAdminInFirestore(targetEmail: string): Promise<AdminRecord[]> {
+  const normalized = normalizeEmail(targetEmail);
+  if (isPrimaryAdminEmail(normalized)) {
+    throw new Error('The primary administrator cannot be removed.');
+  }
+
+  const adminId = emailToAdminDocId(normalized);
+  const adminPath = `admins/${adminId}`;
+  try {
+    await deleteDoc(doc(db, 'admins', adminId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, adminPath);
+  }
+
+  return fetchAdminsList();
+}
+
+export async function createEmployeeInFirestore(
+  adminUid: string,
+  data: EmployeeInputPayload,
+): Promise<Employee> {
+  const employeeId = createDocId('emp');
+  const employeePath = `employees/${employeeId}`;
+  const payload = buildEmployeeCreateFields(adminUid, data);
+
+  try {
+    await setDoc(doc(db, 'employees', employeeId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, employeePath);
+  }
+
+  return {
+    id: employeeId,
+    cardNumber: payload.cardNumber,
+    name: payload.name,
+    employeeEmail: payload.employeeEmail,
+    position: payload.position,
+    employmentStatus: payload.employmentStatus,
+    civilStatus: payload.civilStatus,
+    entranceToDuty: payload.entranceToDuty,
+    directorateOffice: payload.directorateOffice,
+    initialVlBalance: payload.initialVlBalance,
+    initialSlBalance: payload.initialSlBalance,
+    entries: [],
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function updateEmployeeInFirestore(
+  adminUid: string,
+  employeeId: string,
+  data: EmployeeInputPayload,
+): Promise<Omit<EmployeeInputPayload, 'employeeEmail'> & { employeeEmail: string }> {
+  const employeePath = `employees/${employeeId}`;
+  const payload = buildEmployeeUpdateFields(adminUid, data);
+
+  try {
+    await updateDoc(doc(db, 'employees', employeeId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, employeePath);
+  }
+
+  return {
+    cardNumber: payload.cardNumber,
+    name: payload.name,
+    employeeEmail: payload.employeeEmail,
+    position: payload.position,
+    employmentStatus: payload.employmentStatus,
+    civilStatus: payload.civilStatus,
+    entranceToDuty: payload.entranceToDuty,
+    directorateOffice: payload.directorateOffice,
+    initialVlBalance: payload.initialVlBalance,
+    initialSlBalance: payload.initialSlBalance,
+  };
+}
+
+export async function deleteEmployeeWithEntriesInFirestore(employeeId: string): Promise<void> {
+  const entriesPath = `employees/${employeeId}/entries`;
+  const employeePath = `employees/${employeeId}`;
+
+  let entriesSnap;
+  try {
+    entriesSnap = await getDocs(query(collection(db, 'employees', employeeId, 'entries'), limit(500)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, entriesPath);
+  }
+
+  try {
+    const entryRefs = entriesSnap.docs.map((d) => d.ref);
+    const BATCH_LIMIT = 450;
+
+    for (let i = 0; i < entryRefs.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      const chunk = entryRefs.slice(i, i + BATCH_LIMIT);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      if (i + BATCH_LIMIT >= entryRefs.length) {
+        batch.delete(doc(db, 'employees', employeeId));
+      }
+      await batch.commit();
+    }
+
+    if (entryRefs.length === 0) {
+      await deleteDoc(doc(db, 'employees', employeeId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, employeePath);
+  }
+}
+
+export async function addEntryInFirestore(
+  adminUid: string,
+  employeeId: string,
+  entryData: EntryInputPayload,
+): Promise<LeaveEntry> {
+  const entryId = createDocId('entry');
+  const entryPath = `employees/${employeeId}/entries/${entryId}`;
+  const payload = buildLeaveEntryCreateFields(adminUid, employeeId, entryData);
+
+  try {
+    await setDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, entryPath);
+  }
+
+  return {
+    id: entryId,
+    year: payload.year,
+    period: payload.period,
+    particulars: payload.particulars,
+    vl: { earned: payload.vlEarned, deduction: payload.vlDeduction },
+    sl: { earned: payload.slEarned, deduction: payload.slDeduction },
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function updateEntryInFirestore(
+  adminUid: string,
+  employeeId: string,
+  entryId: string,
+  entryData: EntryInputPayload,
+): Promise<EntryInputPayload> {
+  const entryPath = `employees/${employeeId}/entries/${entryId}`;
+  const payload = buildLeaveEntryUpdateFields(adminUid, entryData);
+
+  try {
+    await updateDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, entryPath);
+  }
+
+  return {
+    year: payload.year,
+    period: payload.period,
+    particulars: payload.particulars,
+    vl: { earned: payload.vlEarned, deduction: payload.vlDeduction },
+    sl: { earned: payload.slEarned, deduction: payload.slDeduction },
+  };
+}
+
+export async function deleteEntryInFirestore(employeeId: string, entryId: string): Promise<void> {
+  const entryPath = `employees/${employeeId}/entries/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'employees', employeeId, 'entries', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, entryPath);
+  }
+}
+
+export async function restoreSampleEmployeesInFirestore(adminUid: string): Promise<Employee[]> {
+  const stamp = Date.now().toString(36);
+  const batch = writeBatch(db);
+
+  for (const seedEmp of SEED_EMPLOYEES) {
+    const newEmpId = sanitizeFirestoreId(`${seedEmp.id}-${stamp}`, 'emp');
+    const empRef = doc(db, 'employees', newEmpId);
+    const empPayload = buildEmployeeCreateFields(adminUid, {
+      cardNumber: seedEmp.cardNumber,
+      name: seedEmp.name,
+      employeeEmail: '',
+      position: seedEmp.position,
+      employmentStatus: seedEmp.employmentStatus,
+      civilStatus: seedEmp.civilStatus,
+      entranceToDuty: seedEmp.entranceToDuty,
+      directorateOffice: seedEmp.directorateOffice,
+      initialVlBalance: seedEmp.initialVlBalance,
+      initialSlBalance: seedEmp.initialSlBalance,
+    });
+
+    batch.set(empRef, {
+      ...empPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const seedEntry of seedEmp.entries) {
+      const newEntryId = sanitizeFirestoreId(`${seedEntry.id}-${stamp}`, 'entry');
+      const entryRef = doc(db, 'employees', newEmpId, 'entries', newEntryId);
+      const entryPayload = buildLeaveEntryCreateFields(adminUid, newEmpId, {
+        year: seedEntry.year,
+        period: seedEntry.period,
+        particulars: seedEntry.particulars,
+        vl: seedEntry.vl,
+        sl: seedEntry.sl,
+      });
+
+      batch.set(entryRef, {
+        ...entryPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'employees');
+  }
+
+  const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
+  const employeeDocs = empSnap.docs.map((docSnap) => ({
+    id: docSnap.id,
+    data: docSnap.data() as Record<string, unknown>,
+  }));
+  return fetchEntriesForEmployees(employeeDocs);
+}
