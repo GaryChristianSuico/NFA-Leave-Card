@@ -36,6 +36,7 @@ export const LEAVE_PRESET_OPTIONS: LeavePresetOption[] = [
   },
   { id: 'terminal-leave', label: 'Terminal Leave', shortTerm: 'TL', deductFrom: 'vl' },
   { id: 'adoption-leave', label: 'Adoption Leave', shortTerm: null, deductFrom: 'none' },
+  { id: 'lc-tardi', label: 'LC/Tardi', shortTerm: null, deductFrom: 'vl' },
 ];
 
 export function getLeavePresetById(id: string): LeavePresetOption {
