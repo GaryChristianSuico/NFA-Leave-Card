@@ -60,8 +60,13 @@ export function normalizeEmail(email: string | null | undefined): string {
   return (email ?? '').trim().toLowerCase().slice(0, BLUEPRINT_LIMITS.user.emailMax);
 }
 
-export function isPrimaryAdminEmail(email: string | null | undefined): boolean {
-  return normalizeEmail(email) === PRIMARY_ADMIN_EMAIL;
+export function isPrimaryAdminEmail(
+  email: string | null | undefined,
+  activePrimaryEmail: string = PRIMARY_ADMIN_EMAIL,
+): boolean {
+  const normalizedTarget = normalizeEmail(email);
+  const normalizedPrimary = normalizeEmail(activePrimaryEmail) || PRIMARY_ADMIN_EMAIL;
+  return normalizedTarget !== '' && normalizedTarget === normalizedPrimary;
 }
 
 export function emailToAdminDocId(email: string): string {
@@ -111,8 +116,9 @@ export function resolveUserAccessRole(params: {
   email: string | null | undefined;
   hasAdminDoc: boolean;
   matchedEmployeesCount: number;
+  activePrimaryEmail?: string;
 }): UserAccessRole {
-  if (isPrimaryAdminEmail(params.email) || params.hasAdminDoc) {
+  if (isPrimaryAdminEmail(params.email, params.activePrimaryEmail) || params.hasAdminDoc) {
     return 'admin';
   }
   if (params.matchedEmployeesCount > 0) {
@@ -156,6 +162,18 @@ export function buildAdminCreateFields(input: {
     displayName: clampBoundedString(input.displayName, BLUEPRINT_LIMITS.admin.displayNameMax),
     addedByUid: sanitizeFirestoreId(input.addedByUid, 'admin'),
     addedByEmail: normalizeEmail(input.addedByEmail) || PRIMARY_ADMIN_EMAIL,
+  };
+}
+
+export function buildPrimaryAdminConfigFields(input: {
+  email: string;
+  updatedByUid: string;
+  updatedByEmail: string;
+}) {
+  return {
+    email: normalizeEmail(input.email),
+    updatedByUid: sanitizeFirestoreId(input.updatedByUid, 'admin'),
+    updatedByEmail: normalizeEmail(input.updatedByEmail) || PRIMARY_ADMIN_EMAIL,
   };
 }
 
@@ -345,7 +363,11 @@ export function mapStoredDocsToEmployees(
   return sortEmployeesAlphabetically(mapped);
 }
 
-export function mapStoredDocsToAdmins(adminDocs: StoredAdminDocData[]): AdminRecord[] {
+export function mapStoredDocsToAdmins(
+  adminDocs: StoredAdminDocData[],
+  activePrimaryEmail: string = PRIMARY_ADMIN_EMAIL,
+): AdminRecord[] {
+  const resolvedPrimary = normalizeEmail(activePrimaryEmail) || PRIMARY_ADMIN_EMAIL;
   const byEmail = new Map<string, AdminRecord>();
 
   for (const { id, data } of adminDocs) {
@@ -357,18 +379,18 @@ export function mapStoredDocsToAdmins(adminDocs: StoredAdminDocData[]): AdminRec
       displayName: String(data.displayName ?? ''),
       addedByUid: String(data.addedByUid ?? ''),
       addedByEmail: normalizeEmail(typeof data.addedByEmail === 'string' ? data.addedByEmail : ''),
-      isPrimary: isPrimaryAdminEmail(email),
+      isPrimary: isPrimaryAdminEmail(email, resolvedPrimary),
       createdAt: toIsoString(data.createdAt),
     });
   }
 
-  if (!byEmail.has(PRIMARY_ADMIN_EMAIL)) {
-    byEmail.set(PRIMARY_ADMIN_EMAIL, {
-      id: emailToAdminDocId(PRIMARY_ADMIN_EMAIL),
-      email: PRIMARY_ADMIN_EMAIL,
+  if (!byEmail.has(resolvedPrimary)) {
+    byEmail.set(resolvedPrimary, {
+      id: emailToAdminDocId(resolvedPrimary),
+      email: resolvedPrimary,
       displayName: 'Primary Admin',
       addedByUid: 'system',
-      addedByEmail: PRIMARY_ADMIN_EMAIL,
+      addedByEmail: resolvedPrimary,
       isPrimary: true,
       createdAt: new Date(0).toISOString(),
     });

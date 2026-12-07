@@ -19,14 +19,15 @@ import { OperationType, db, handleFirestoreError } from './firebase';
 import {
   type EmployeeInputPayload,
   type EntryInputPayload,
+  PRIMARY_ADMIN_EMAIL,
   buildAdminCreateFields,
   buildEmployeeCreateFields,
   buildEmployeeUpdateFields,
   buildLeaveEntryCreateFields,
   buildLeaveEntryUpdateFields,
+  buildPrimaryAdminConfigFields,
   buildUserAccountFields,
   emailToAdminDocId,
-  isPrimaryAdminEmail,
   isValidEmailAddress,
   mapStoredDocsToAdmins,
   mapStoredDocsToEmployees,
@@ -88,17 +89,50 @@ export async function syncUserAccountOnLogin(user: User): Promise<void> {
   }
 }
 
-async function checkIsListedAdmin(email: string): Promise<boolean> {
-  if (!email) return false;
-  if (isPrimaryAdminEmail(email)) return true;
+async function fetchActivePrimaryAdminEmail(): Promise<string> {
+  const configPath = 'appConfig/primaryAdmin';
+  try {
+    const configSnap = await getDoc(doc(db, 'appConfig', 'primaryAdmin'));
+    if (configSnap.exists()) {
+      const configuredEmail = normalizeEmail(
+        typeof configSnap.data()?.email === 'string' ? configSnap.data().email : '',
+      );
+      if (configuredEmail) return configuredEmail;
+    }
+    return PRIMARY_ADMIN_EMAIL;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, configPath);
+  }
+}
 
-  const adminId = emailToAdminDocId(email);
+async function checkIsListedAdmin(email: string): Promise<boolean> {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+
+  const adminId = emailToAdminDocId(normalized);
   const adminPath = `admins/${adminId}`;
   try {
     const snap = await getDoc(doc(db, 'admins', adminId));
-    return snap.exists();
+    if (snap.exists()) {
+      return true;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, adminPath);
+  }
+
+  // Fallback for active Primary Admin (either bootstrapped email or configured in /appConfig/primaryAdmin)
+  try {
+    const configSnap = await getDoc(doc(db, 'appConfig', 'primaryAdmin'));
+    if (configSnap.exists()) {
+      const configuredEmail = normalizeEmail(
+        typeof configSnap.data()?.email === 'string' ? configSnap.data().email : '',
+      );
+      return configuredEmail === normalized;
+    }
+    return normalized === PRIMARY_ADMIN_EMAIL;
+  } catch {
+    // Non-admins receive PERMISSION_DENIED on /appConfig/primaryAdmin
+    return false;
   }
 }
 
@@ -297,14 +331,101 @@ export async function loadSessionAccessAndEmployees(user: User): Promise<{
 
 export async function fetchAdminsList(): Promise<AdminRecord[]> {
   try {
-    const adminsSnap = await getDocs(query(collection(db, 'admins'), limit(100)));
+    const [adminsSnap, activePrimaryEmail] = await Promise.all([
+      getDocs(query(collection(db, 'admins'), limit(100))),
+      fetchActivePrimaryAdminEmail(),
+    ]);
     const adminDocs = adminsSnap.docs.map((d) => ({
       id: d.id,
       data: d.data() as Record<string, unknown>,
     }));
-    return mapStoredDocsToAdmins(adminDocs);
+    return mapStoredDocsToAdmins(adminDocs, activePrimaryEmail);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admins');
+  }
+}
+
+async function executePrimaryAdminTransferBatch(
+  currentUser: User,
+  targetEmail: string,
+  displayName: string,
+): Promise<void> {
+  const normalizedTarget = normalizeEmail(targetEmail);
+  const currentEmail = normalizeEmail(currentUser.email);
+  const targetAdminId = emailToAdminDocId(normalizedTarget);
+  const currentAdminId = emailToAdminDocId(currentEmail);
+
+  const targetAdminRef = doc(db, 'admins', targetAdminId);
+  const currentAdminRef = doc(db, 'admins', currentAdminId);
+  const primaryConfigRef = doc(db, 'appConfig', 'primaryAdmin');
+
+  let targetSnap;
+  let currentSnap;
+  let primaryConfigSnap;
+  try {
+    [targetSnap, currentSnap, primaryConfigSnap] = await Promise.all([
+      getDoc(targetAdminRef),
+      getDoc(currentAdminRef),
+      getDoc(primaryConfigRef),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'appConfig/primaryAdmin');
+  }
+
+  const batch = writeBatch(db);
+
+  if (!targetSnap.exists()) {
+    const targetPayload = buildAdminCreateFields({
+      email: normalizedTarget,
+      displayName,
+      addedByUid: currentUser.uid,
+      addedByEmail: currentEmail,
+    });
+    batch.set(targetAdminRef, {
+      ...targetPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // Keep the outgoing Primary Admin as a regular co-admin so they aren't unexpectedly locked out
+  if (!currentSnap.exists() && currentAdminId !== targetAdminId) {
+    const currentPayload = buildAdminCreateFields({
+      email: currentEmail,
+      displayName: currentUser.displayName ?? 'Previous Primary Admin',
+      addedByUid: currentUser.uid,
+      addedByEmail: currentEmail,
+    });
+    batch.set(currentAdminRef, {
+      ...currentPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const configPayload = buildPrimaryAdminConfigFields({
+    email: normalizedTarget,
+    updatedByUid: currentUser.uid,
+    updatedByEmail: currentEmail,
+  });
+
+  if (!primaryConfigSnap.exists()) {
+    batch.set(primaryConfigRef, {
+      ...configPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(primaryConfigRef, {
+      ...configPayload,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'appConfig/primaryAdmin');
   }
 }
 
@@ -312,13 +433,26 @@ export async function addAdminInFirestore(
   currentUser: User,
   targetEmail: string,
   displayName = '',
+  makePrimary = false,
 ): Promise<AdminRecord[]> {
   const normalized = normalizeEmail(targetEmail);
   if (!isValidEmailAddress(normalized)) {
-    throw new Error('Please enter a valid Google email address.');
+    throw new Error('Please enter a valid email address.');
   }
-  if (isPrimaryAdminEmail(normalized)) {
+
+  const activePrimaryEmail = await fetchActivePrimaryAdminEmail();
+  const currentUserEmail = normalizeEmail(currentUser.email);
+
+  if (normalized === activePrimaryEmail) {
     throw new Error('This email is already the primary administrator.');
+  }
+
+  if (makePrimary) {
+    if (currentUserEmail !== activePrimaryEmail) {
+      throw new Error('Only the current Primary Admin can appoint a new Primary Admin.');
+    }
+    await executePrimaryAdminTransferBatch(currentUser, normalized, displayName);
+    return fetchAdminsList();
   }
 
   const adminId = emailToAdminDocId(normalized);
@@ -356,9 +490,33 @@ export async function addAdminInFirestore(
   return fetchAdminsList();
 }
 
+export async function transferPrimaryAdminInFirestore(
+  currentUser: User,
+  targetEmail: string,
+  targetDisplayName = '',
+): Promise<AdminRecord[]> {
+  const normalized = normalizeEmail(targetEmail);
+  if (!isValidEmailAddress(normalized)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const activePrimaryEmail = await fetchActivePrimaryAdminEmail();
+  const currentUserEmail = normalizeEmail(currentUser.email);
+  if (currentUserEmail !== activePrimaryEmail) {
+    throw new Error('Only the current Primary Admin can transfer the Primary Admin role.');
+  }
+  if (normalized === activePrimaryEmail) {
+    throw new Error('This email is already the primary administrator.');
+  }
+
+  await executePrimaryAdminTransferBatch(currentUser, normalized, targetDisplayName);
+  return fetchAdminsList();
+}
+
 export async function removeAdminInFirestore(targetEmail: string): Promise<AdminRecord[]> {
   const normalized = normalizeEmail(targetEmail);
-  if (isPrimaryAdminEmail(normalized)) {
+  const activePrimaryEmail = await fetchActivePrimaryAdminEmail();
+  if (normalized === activePrimaryEmail) {
     throw new Error('The primary administrator cannot be removed.');
   }
 

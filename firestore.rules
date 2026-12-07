@@ -47,9 +47,16 @@ service cloud.firestore {
         .replace('[^a-zA-Z0-9_\\-]', '_');
     }
 
-    function isBootstrappedAdmin() {
+    function isCurrentPrimaryEmail(targetEmail) {
+      return (exists(/databases/$(database)/documents/appConfig/primaryAdmin) &&
+        targetEmail == get(/databases/$(database)/documents/appConfig/primaryAdmin).data.email) ||
+        (!exists(/databases/$(database)/documents/appConfig/primaryAdmin) &&
+          targetEmail == 'christiansuico678@gmail.com');
+    }
+
+    function isPrimaryAdmin() {
       return isVerifiedAuth() &&
-        request.auth.token.email.lower() == 'christiansuico678@gmail.com';
+        isCurrentPrimaryEmail(request.auth.token.email.lower());
     }
 
     function isListedAdmin() {
@@ -60,7 +67,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || isListedAdmin();
+      return isPrimaryAdmin() || isListedAdmin();
     }
 
     function isBoundedString(val, minLen, maxLen) {
@@ -92,6 +99,21 @@ service cloud.firestore {
         isBoundedString(data.displayName, 0, 120) &&
         isValidId(data.addedByUid) &&
         isBoundedString(data.addedByEmail, 3, 254) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrimaryAdminConfig(data) {
+      return data.keys().hasAll(['email', 'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt']) &&
+        isBoundedString(data.email, 3, 254) &&
+        data.email == data.email.lower() &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        isValidId(emailKey(data.email)) &&
+        data.updatedByUid == request.auth.uid &&
+        isValidId(data.updatedByUid) &&
+        isBoundedString(data.updatedByEmail, 3, 254) &&
+        data.updatedByEmail == data.updatedByEmail.lower() &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -241,7 +263,28 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
       allow delete: if isAdmin() &&
         isValidId(adminId) &&
-        existing().email != 'christiansuico678@gmail.com';
+        !isCurrentPrimaryEmail(existing().email);
+    }
+
+    match /appConfig/{configId} {
+      allow get: if configId == 'primaryAdmin' && isValidId(configId) && isAdmin();
+      allow list: if false;
+      allow create: if configId == 'primaryAdmin' &&
+        isValidId(configId) &&
+        isPrimaryAdmin() &&
+        isValidPrimaryAdminConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/admins/$(emailKey(incoming().email)));
+      allow update: if configId == 'primaryAdmin' &&
+        isValidId(configId) &&
+        isPrimaryAdmin() &&
+        isValidPrimaryAdminConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedByUid', 'updatedByEmail', 'updatedAt']) &&
+        existsAfter(/databases/$(database)/documents/admins/$(emailKey(incoming().email)));
+      allow delete: if false;
     }
 
     match /employees/{employeeId} {

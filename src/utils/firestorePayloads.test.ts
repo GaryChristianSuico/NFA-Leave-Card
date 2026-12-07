@@ -8,6 +8,7 @@ import {
   buildEmployeeUpdateFields,
   buildLeaveEntryCreateFields,
   buildLeaveEntryUpdateFields,
+  buildPrimaryAdminConfigFields,
   buildUserAccountFields,
   emailToAdminDocId,
   isPrimaryAdminEmail,
@@ -113,6 +114,67 @@ test('mapStoredDocsToAdmins always includes primary admin first and marks isPrim
   assert.equal(admins[0].isPrimary, true);
   assert.equal(admins[1].email, 'a@gmail.com');
   assert.equal(admins[1].isPrimary, false);
+});
+
+test('mapStoredDocsToAdmins and resolveUserAccessRole respect transferred activePrimaryEmail', () => {
+  const configFields = buildPrimaryAdminConfigFields({
+    email: '  NewPrimary@NFA.gov.ph ',
+    updatedByUid: 'uid-old',
+    updatedByEmail: 'ChristianSuico678@gmail.com',
+  });
+  assert.equal(configFields.email, 'newprimary@nfa.gov.ph');
+  assert.equal(configFields.updatedByEmail, PRIMARY_ADMIN_EMAIL);
+
+  const admins = mapStoredDocsToAdmins(
+    [
+      {
+        id: emailToAdminDocId(PRIMARY_ADMIN_EMAIL),
+        data: {
+          email: PRIMARY_ADMIN_EMAIL,
+          displayName: 'Previous Primary',
+          addedByUid: 'u1',
+          addedByEmail: PRIMARY_ADMIN_EMAIL,
+          createdAt: '2026-12-06T00:00:00.000Z',
+        },
+      },
+      {
+        id: emailToAdminDocId('newprimary@nfa.gov.ph'),
+        data: {
+          email: 'newprimary@nfa.gov.ph',
+          displayName: 'NFA Chief',
+          addedByUid: 'u1',
+          addedByEmail: PRIMARY_ADMIN_EMAIL,
+          createdAt: '2026-12-06T00:00:00.000Z',
+        },
+      },
+    ],
+    'newprimary@nfa.gov.ph',
+  );
+
+  assert.equal(admins.length, 2);
+  assert.equal(admins[0].email, 'newprimary@nfa.gov.ph');
+  assert.equal(admins[0].isPrimary, true);
+  assert.equal(admins[1].email, PRIMARY_ADMIN_EMAIL);
+  assert.equal(admins[1].isPrimary, false);
+
+  assert.equal(
+    resolveUserAccessRole({
+      email: PRIMARY_ADMIN_EMAIL,
+      hasAdminDoc: false,
+      matchedEmployeesCount: 0,
+      activePrimaryEmail: 'newprimary@nfa.gov.ph',
+    }),
+    'unauthorized',
+  );
+  assert.equal(
+    resolveUserAccessRole({
+      email: 'newprimary@nfa.gov.ph',
+      hasAdminDoc: false,
+      matchedEmployeesCount: 0,
+      activePrimaryEmail: 'newprimary@nfa.gov.ph',
+    }),
+    'admin',
+  );
 });
 
 test('buildUserAccountFields provides valid defaults when displayName/photoURL are missing', () => {

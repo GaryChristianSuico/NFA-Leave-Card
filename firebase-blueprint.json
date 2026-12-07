@@ -87,6 +87,45 @@
       },
       "required": ["email", "displayName", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
     },
+    "PrimaryAdminConfig": {
+      "title": "PrimaryAdminConfig",
+      "description": "Singleton configuration storing the active Primary Admin email so Primary Admin ownership can be transferred.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercased email address of the active Primary Administrator."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the Primary Admin who performed this transfer."
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercased email of the Primary Admin who performed this transfer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Primary Admin transfer config was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Primary Admin was last transferred."
+        }
+      },
+      "required": ["email", "updatedByUid", "updatedByEmail", "createdAt", "updatedAt"]
+    },
     "EmployeeCard": {
       "title": "EmployeeCard",
       "description": "NFA Employee Leave Card header profile, optional linked employee email for read-only access, and opening balances.",
@@ -278,6 +317,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Allowlisted administrators keyed by deterministic email doc ID."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PrimaryAdminConfig" },
+      "description": "App-level role configuration such as /appConfig/primaryAdmin for transferring Primary Admin ownership."
     },
     "/employees/{employeeId}": {
       "schema": { "$ref": "#/entities/EmployeeCard" },

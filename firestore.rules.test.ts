@@ -39,10 +39,26 @@ function isNonNegativeNumber(val: unknown): val is number {
   return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100000;
 }
 
-function isAdmin(auth: AuthContext | null, adminsDb: Record<string, { email: string }>): boolean {
+function currentPrimaryEmail(primaryAdminDoc?: { email: string } | null): string {
+  return primaryAdminDoc?.email ?? PRIMARY_ADMIN;
+}
+
+function isPrimaryAdmin(
+  auth: AuthContext | null,
+  primaryAdminDoc?: { email: string } | null,
+): boolean {
+  if (!auth || !auth.emailVerified || auth.email.length < 3) return false;
+  return auth.email.toLowerCase() === currentPrimaryEmail(primaryAdminDoc);
+}
+
+function isAdmin(
+  auth: AuthContext | null,
+  adminsDb: Record<string, { email: string }>,
+  primaryAdminDoc?: { email: string } | null,
+): boolean {
   if (!auth || !auth.emailVerified || auth.email.length < 3) return false;
   const lower = auth.email.toLowerCase();
-  if (lower === PRIMARY_ADMIN) return true;
+  if (lower === currentPrimaryEmail(primaryAdminDoc)) return true;
   const key = emailKey(lower);
   return isValidId(key) && Boolean(adminsDb[key]) && adminsDb[key].email === lower;
 }
@@ -66,10 +82,13 @@ function evaluateAdminWrite(
   adminsDb: Record<string, { email: string }>,
   data?: Record<string, unknown>,
   existingData?: { email: string },
+  primaryAdminDoc?: { email: string } | null,
 ): 'ALLOW' | 'PERMISSION_DENIED' {
-  if (!isAdmin(auth, adminsDb) || !isValidId(adminId)) return 'PERMISSION_DENIED';
+  if (!isAdmin(auth, adminsDb, primaryAdminDoc) || !isValidId(adminId)) return 'PERMISSION_DENIED';
   if (op === 'delete') {
-    if (!existingData || existingData.email === PRIMARY_ADMIN) return 'PERMISSION_DENIED';
+    if (!existingData || existingData.email === currentPrimaryEmail(primaryAdminDoc)) {
+      return 'PERMISSION_DENIED';
+    }
     return 'ALLOW';
   }
   if (!data || !auth) return 'PERMISSION_DENIED';
@@ -90,6 +109,48 @@ function evaluateAdminWrite(
     return 'PERMISSION_DENIED';
   }
   return 'ALLOW';
+}
+
+function evaluatePrimaryAdminConfigOp(
+  auth: AuthContext | null,
+  op: 'get' | 'list' | 'create' | 'update' | 'delete',
+  configId: string,
+  adminsDbAfter: Record<string, { email: string }>,
+  primaryAdminDoc: { email: string; createdAt: string } | null,
+  data?: Record<string, unknown>,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (op === 'list' || op === 'delete') return 'PERMISSION_DENIED';
+  if (configId !== 'primaryAdmin' || !isValidId(configId)) return 'PERMISSION_DENIED';
+  if (op === 'get') {
+    return isAdmin(auth, adminsDbAfter, primaryAdminDoc) ? 'ALLOW' : 'PERMISSION_DENIED';
+  }
+  if (!isPrimaryAdmin(auth, primaryAdminDoc) || !auth || !data) return 'PERMISSION_DENIED';
+  const required = ['email', 'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt'];
+  const keys = Object.keys(data);
+  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    !isBoundedString(data.email, 3, 254) ||
+    data.email !== data.email.toLowerCase() ||
+    !EMAIL_REGEX.test(data.email) ||
+    !isValidId(emailKey(data.email)) ||
+    data.updatedByUid !== auth.uid ||
+    !isBoundedString(data.updatedByEmail, 3, 254) ||
+    data.updatedByEmail !== data.updatedByEmail.toLowerCase() ||
+    !adminsDbAfter[emailKey(data.email)]
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+  if (op === 'create') {
+    return data.createdAt === REQUEST_TIME && data.updatedAt === REQUEST_TIME
+      ? 'ALLOW'
+      : 'PERMISSION_DENIED';
+  }
+  if (!primaryAdminDoc) return 'PERMISSION_DENIED';
+  return data.createdAt === primaryAdminDoc.createdAt && data.updatedAt === REQUEST_TIME
+    ? 'ALLOW'
+    : 'PERMISSION_DENIED';
 }
 
 function evaluateEmployeeRead(
@@ -230,10 +291,12 @@ function evaluateLeaveEntryCreate(
 
 test('firestore.rules file contains all RBAC and Eight Pillars primitives', () => {
   assert.match(RULES_TEXT, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
-  assert.match(RULES_TEXT, /isBootstrappedAdmin/);
+  assert.match(RULES_TEXT, /isPrimaryAdmin/);
+  assert.match(RULES_TEXT, /isCurrentPrimaryEmail/);
   assert.match(RULES_TEXT, /isListedAdmin/);
   assert.match(RULES_TEXT, /christiansuico678@gmail\.com/);
   assert.match(RULES_TEXT, /isValidAdminRecord/);
+  assert.match(RULES_TEXT, /isValidPrimaryAdminConfig/);
   assert.match(RULES_TEXT, /isValidEmployeeCard/);
   assert.match(RULES_TEXT, /isValidLeaveEntryRecord/);
   assert.match(RULES_TEXT, /affectedKeys\(\)\.hasOnly/);
@@ -295,6 +358,100 @@ test('Dirty Dozen 1-5: Auth, PII isolation, admin privilege escalation, primary 
       email: 'coadmin@gmail.com',
     }),
     'ALLOW',
+  );
+
+  // Co-admin or non-admin cannot hijack Primary Admin or delete /appConfig/primaryAdmin
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(coAdminAuth, 'create', 'primaryAdmin', adminsDb, null, {
+      email: coAdminAuth.email,
+      updatedByUid: coAdminAuth.uid,
+      updatedByEmail: coAdminAuth.email,
+      createdAt: REQUEST_TIME,
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(empAuth, 'get', 'primaryAdmin', adminsDb, null),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(primaryAuth, 'delete', 'primaryAdmin', adminsDb, {
+      email: 'coadmin@gmail.com',
+      createdAt: '2026-01-01',
+    }),
+    'PERMISSION_DENIED',
+  );
+  // Target must exist in /admins (existsAfter)
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(primaryAuth, 'create', 'primaryAdmin', adminsDb, null, {
+      email: 'unlisted@gmail.com',
+      updatedByUid: primaryAuth.uid,
+      updatedByEmail: primaryAuth.email,
+      createdAt: REQUEST_TIME,
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Primary admin transfers Primary Admin to co-admin atomically
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(primaryAuth, 'create', 'primaryAdmin', adminsDb, null, {
+      email: 'coadmin@gmail.com',
+      updatedByUid: primaryAuth.uid,
+      updatedByEmail: primaryAuth.email,
+      createdAt: REQUEST_TIME,
+      updatedAt: REQUEST_TIME,
+    }),
+    'ALLOW',
+  );
+
+  // After transfer: new primary cannot be deleted, old primary can be deleted and can no longer transfer
+  const transferredDoc = { email: 'coadmin@gmail.com', createdAt: '2026-01-01' };
+  const adminsAfterTransfer = {
+    ...adminsDb,
+    [emailKey(PRIMARY_ADMIN)]: { email: PRIMARY_ADMIN },
+  };
+  assert.equal(
+    evaluateAdminWrite(
+      primaryAuth,
+      'delete',
+      emailKey('coadmin@gmail.com'),
+      adminsAfterTransfer,
+      undefined,
+      { email: 'coadmin@gmail.com' },
+      transferredDoc,
+    ),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateAdminWrite(
+      coAdminAuth,
+      'delete',
+      emailKey(PRIMARY_ADMIN),
+      adminsAfterTransfer,
+      undefined,
+      { email: PRIMARY_ADMIN },
+      transferredDoc,
+    ),
+    'ALLOW',
+  );
+  assert.equal(
+    evaluatePrimaryAdminConfigOp(
+      primaryAuth,
+      'update',
+      'primaryAdmin',
+      adminsAfterTransfer,
+      transferredDoc,
+      {
+        email: PRIMARY_ADMIN,
+        updatedByUid: primaryAuth.uid,
+        updatedByEmail: primaryAuth.email,
+        createdAt: '2026-01-01',
+        updatedAt: REQUEST_TIME,
+      },
+    ),
+    'PERMISSION_DENIED',
   );
 });
 

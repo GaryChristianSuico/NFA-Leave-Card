@@ -37,6 +37,7 @@ import {
   removeAdminInFirestore,
   restoreSampleEmployeesInFirestore,
   syncUserAccountOnLogin,
+  transferPrimaryAdminInFirestore,
   updateEmployeeInFirestore,
   updateEntryInFirestore,
 } from './utils/firestoreLedger';
@@ -504,11 +505,26 @@ export default function App() {
     }
   };
 
-  const handleAddAdmin = async (targetEmail: string, displayName: string) => {
+  const handleAddAdmin = async (
+    targetEmail: string,
+    displayName: string,
+    makePrimary = false,
+  ) => {
     if (!user || !isAdmin) return;
     setIsSaving(true);
     try {
-      const updated = await addAdminInFirestore(user, targetEmail, displayName);
+      const updated = await addAdminInFirestore(user, targetEmail, displayName, makePrimary);
+      setAdmins(updated);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleMakePrimaryAdmin = async (targetEmail: string, displayName: string) => {
+    if (!user || !isAdmin) return;
+    setIsSaving(true);
+    try {
+      const updated = await transferPrimaryAdminInFirestore(user, targetEmail, displayName);
       setAdmins(updated);
     } finally {
       setIsSaving(false);
@@ -847,6 +863,7 @@ export default function App() {
             isBusy={isSaving}
             onClose={() => setIsAdminModalOpen(false)}
             onAddAdmin={handleAddAdmin}
+            onMakePrimaryAdmin={handleMakePrimaryAdmin}
             onRemoveAdmin={handleRemoveAdmin}
           />
         </>
