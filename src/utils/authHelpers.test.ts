@@ -59,4 +59,15 @@ test('formatFirebaseAuthError maps Firebase Auth error codes to friendly message
     formatFirebaseAuthError(new Error('Firebase: Error (auth/too-many-requests).')),
     'Too many attempts. Please wait a few minutes and try again.',
   );
+  const unauthorizedMsg = formatFirebaseAuthError(
+    { code: 'auth/unauthorized-domain' },
+    'Google sign-in failed.',
+    'myuser.github.io',
+  );
+  assert.match(unauthorizedMsg, /myuser\.github\.io/);
+  assert.match(unauthorizedMsg, /Authorized domains/i);
+  assert.match(
+    formatFirebaseAuthError({ code: 'auth/operation-not-supported-in-this-environment' }),
+    /Email and Password/,
+  );
 });

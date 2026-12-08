@@ -1,5 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LogIn,
+  Mail,
+  UserPlus,
+  WifiOff,
+} from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   validatePasswordResetInput,
   validateSignInInput,
@@ -7,6 +18,8 @@ import {
   type AuthValidationErrors,
 } from '../utils/authHelpers';
 import { NfaLogo } from './NfaLogo';
+import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
 
@@ -38,6 +51,7 @@ export function GoogleSignInGate({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<AuthValidationErrors>({});
   const [resetSentMessage, setResetSentMessage] = useState<string | null>(null);
+  const isOnline = useOnlineStatus();
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -93,16 +107,19 @@ export function GoogleSignInGate({
   return (
     <div className="min-h-screen bg-[#F4F6F9] flex flex-col items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 flex items-center gap-3.5">
-          <NfaLogo className="w-12 h-12 shrink-0" />
-          <div>
-            <p className="text-xs font-semibold tracking-wider text-slate-600 uppercase">
-              National Food Authority
-            </p>
-            <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-              NFA Leave Card
-            </h1>
+        <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <NfaLogo className="w-12 h-12 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold tracking-wider text-slate-600 uppercase">
+                National Food Authority
+              </p>
+              <h1 className="text-lg font-bold text-slate-900 tracking-tight truncate">
+                NFA Leave Card
+              </h1>
+            </div>
           </div>
+          <PWAInstallButton />
         </div>
 
         <div className="p-6 sm:p-7 space-y-5">
@@ -170,6 +187,18 @@ export function GoogleSignInGate({
             {mode === 'forgot' &&
               'Enter your registered email address and we will send a link to reset your password.'}
           </p>
+
+          {!isOnline && (
+            <div
+              role="status"
+              className="flex items-start gap-2 p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed"
+            >
+              <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+              <span>
+                You are currently offline. Sign in once while connected to the internet to cache leave cards and continue working offline anytime.
+              </span>
+            </div>
+          )}
 
           {resetSentMessage && (
             <div
@@ -483,6 +512,7 @@ export function GoogleSignInGate({
           )}
         </div>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

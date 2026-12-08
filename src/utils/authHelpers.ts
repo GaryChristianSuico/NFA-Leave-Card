@@ -92,31 +92,49 @@ const AUTH_ERROR_MAP: Record<string, string> = {
   'auth/user-disabled': 'This account has been disabled. Please contact your administrator.',
   'auth/popup-closed-by-user': 'Sign-in popup was closed before completing login. Please try again.',
   'auth/cancelled-popup-request': 'Sign-in popup was closed before completing login. Please try again.',
+  'auth/user-cancelled': 'Google sign-in was cancelled. Please try again.',
   'auth/popup-blocked': 'Your browser blocked the Google sign-in popup. Please allow popups for this site.',
+  'auth/operation-not-supported-in-this-environment':
+    'Google sign-in popup is not supported in this browser environment. Try opening the site directly in a standard browser tab or sign in with Email and Password.',
+  'auth/web-storage-unsupported':
+    'Browser storage or third-party cookies are disabled, which prevents Google sign-in. Enable cookies/storage or sign in with Email and Password.',
   'auth/network-request-failed':
     'Network error while contacting the authentication service. Please check your connection and try again.',
   'auth/requires-recent-login': 'Please sign out and sign in again to complete this action.',
 };
 
-export function formatFirebaseAuthError(
-  error: unknown,
-  fallback = 'Authentication failed. Please try again.',
-): string {
+function extractAuthErrorCode(error: unknown): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code ?? '')
       : '';
+  if (code) return code;
+
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+  const codeMatch = rawMessage.match(/auth\/[a-z0-9-]+/);
+  return codeMatch ? codeMatch[0] : '';
+}
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  fallback = 'Authentication failed. Please try again.',
+  currentHostname?: string,
+): string {
+  const code = extractAuthErrorCode(error);
+
+  if (code === 'auth/unauthorized-domain') {
+    const hostname =
+      currentHostname ??
+      (typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : '');
+    const domainHint = hostname ? `"${hostname}"` : 'this site domain';
+    return `Google Sign-In is blocked because ${domainHint} is not in Firebase Authorized Domains. Add ${domainHint} (hostname only, without https:// or /path) in Firebase Console → Authentication → Settings → Authorized domains, or sign in with Email & Password.`;
+  }
 
   if (code && AUTH_ERROR_MAP[code]) {
     return AUTH_ERROR_MAP[code];
   }
 
   const rawMessage = error instanceof Error ? error.message : String(error ?? '');
-  const codeMatch = rawMessage.match(/auth\/[a-z0-9-]+/);
-  if (codeMatch && AUTH_ERROR_MAP[codeMatch[0]]) {
-    return AUTH_ERROR_MAP[codeMatch[0]];
-  }
-
   if (rawMessage && !rawMessage.startsWith('Firebase: Error')) {
     return rawMessage;
   }

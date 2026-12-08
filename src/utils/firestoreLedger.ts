@@ -46,7 +46,58 @@ function createDocId(prefix: string): string {
   );
 }
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+async function executeFirestoreWrite(
+  writePromise: Promise<void>,
+  operationType: OperationType,
+  path: string,
+): Promise<void> {
+  if (isBrowserOffline()) {
+    void writePromise.catch((error) => {
+      console.warn(`Queued offline Firestore write (${operationType} ${path}):`, error);
+    });
+    return;
+  }
+
+  let offlineResolve: (() => void) | null = null;
+  const onOffline = () => {
+    offlineResolve?.();
+  };
+
+  const offlinePromise = new Promise<'offline'>((resolve) => {
+    offlineResolve = () => resolve('offline');
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', onOffline, { once: true });
+    }
+  });
+
+  try {
+    const outcome = await Promise.race([
+      writePromise.then(() => 'synced' as const),
+      offlinePromise,
+    ]);
+    if (outcome === 'offline') {
+      void writePromise.catch((error) => {
+        console.warn(`Queued offline Firestore write (${operationType} ${path}):`, error);
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, operationType, path);
+  } finally {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('offline', onOffline);
+    }
+  }
+}
+
 export async function syncUserAccountOnLogin(user: User): Promise<void> {
+  if (isBrowserOffline()) {
+    return;
+  }
+
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
 
@@ -54,6 +105,7 @@ export async function syncUserAccountOnLogin(user: User): Promise<void> {
   try {
     existingSnap = await getDoc(userRef);
   } catch (error) {
+    if (isBrowserOffline()) return;
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
@@ -65,28 +117,28 @@ export async function syncUserAccountOnLogin(user: User): Promise<void> {
   });
 
   if (!existingSnap.exists()) {
-    try {
-      await setDoc(userRef, {
+    await executeFirestoreWrite(
+      setDoc(userRef, {
         ...profileFields,
         createdAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, userPath);
-    }
+      }),
+      OperationType.CREATE,
+      userPath,
+    );
     return;
   }
 
-  try {
-    await updateDoc(userRef, {
+  await executeFirestoreWrite(
+    updateDoc(userRef, {
       displayName: profileFields.displayName,
       email: profileFields.email,
       photoURL: profileFields.photoURL,
       lastLoginAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, userPath);
-  }
+    }),
+    OperationType.UPDATE,
+    userPath,
+  );
 }
 
 async function fetchActivePrimaryAdminEmail(): Promise<string> {
@@ -435,6 +487,9 @@ export async function addAdminInFirestore(
   displayName = '',
   makePrimary = false,
 ): Promise<AdminRecord[]> {
+  if (isBrowserOffline()) {
+    throw new Error('Managing administrator access requires an internet connection.');
+  }
   const normalized = normalizeEmail(targetEmail);
   if (!isValidEmailAddress(normalized)) {
     throw new Error('Please enter a valid email address.');
@@ -495,6 +550,9 @@ export async function transferPrimaryAdminInFirestore(
   targetEmail: string,
   targetDisplayName = '',
 ): Promise<AdminRecord[]> {
+  if (isBrowserOffline()) {
+    throw new Error('Transferring primary administrator access requires an internet connection.');
+  }
   const normalized = normalizeEmail(targetEmail);
   if (!isValidEmailAddress(normalized)) {
     throw new Error('Please enter a valid email address.');
@@ -514,6 +572,9 @@ export async function transferPrimaryAdminInFirestore(
 }
 
 export async function removeAdminInFirestore(targetEmail: string): Promise<AdminRecord[]> {
+  if (isBrowserOffline()) {
+    throw new Error('Removing an administrator requires an internet connection.');
+  }
   const normalized = normalizeEmail(targetEmail);
   const activePrimaryEmail = await fetchActivePrimaryAdminEmail();
   if (normalized === activePrimaryEmail) {
@@ -539,15 +600,15 @@ export async function createEmployeeInFirestore(
   const employeePath = `employees/${employeeId}`;
   const payload = buildEmployeeCreateFields(adminUid, data);
 
-  try {
-    await setDoc(doc(db, 'employees', employeeId), {
+  await executeFirestoreWrite(
+    setDoc(doc(db, 'employees', employeeId), {
       ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, employeePath);
-  }
+    }),
+    OperationType.CREATE,
+    employeePath,
+  );
 
   return {
     id: employeeId,
@@ -574,14 +635,14 @@ export async function updateEmployeeInFirestore(
   const employeePath = `employees/${employeeId}`;
   const payload = buildEmployeeUpdateFields(adminUid, data);
 
-  try {
-    await updateDoc(doc(db, 'employees', employeeId), {
+  await executeFirestoreWrite(
+    updateDoc(doc(db, 'employees', employeeId), {
       ...payload,
       updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, employeePath);
-  }
+    }),
+    OperationType.UPDATE,
+    employeePath,
+  );
 
   return {
     cardNumber: payload.cardNumber,
@@ -608,27 +669,27 @@ export async function deleteEmployeeWithEntriesInFirestore(employeeId: string): 
     handleFirestoreError(error, OperationType.LIST, entriesPath);
   }
 
-  try {
-    const entryRefs = entriesSnap.docs.map((d) => d.ref);
-    const BATCH_LIMIT = 450;
+  const entryRefs = entriesSnap.docs.map((d) => d.ref);
+  const BATCH_LIMIT = 450;
 
-    for (let i = 0; i < entryRefs.length; i += BATCH_LIMIT) {
-      const batch = writeBatch(db);
-      const chunk = entryRefs.slice(i, i + BATCH_LIMIT);
-      for (const ref of chunk) {
-        batch.delete(ref);
-      }
-      if (i + BATCH_LIMIT >= entryRefs.length) {
-        batch.delete(doc(db, 'employees', employeeId));
-      }
-      await batch.commit();
+  for (let i = 0; i < entryRefs.length; i += BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    const chunk = entryRefs.slice(i, i + BATCH_LIMIT);
+    for (const ref of chunk) {
+      batch.delete(ref);
     }
+    if (i + BATCH_LIMIT >= entryRefs.length) {
+      batch.delete(doc(db, 'employees', employeeId));
+    }
+    await executeFirestoreWrite(batch.commit(), OperationType.DELETE, employeePath);
+  }
 
-    if (entryRefs.length === 0) {
-      await deleteDoc(doc(db, 'employees', employeeId));
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, employeePath);
+  if (entryRefs.length === 0) {
+    await executeFirestoreWrite(
+      deleteDoc(doc(db, 'employees', employeeId)),
+      OperationType.DELETE,
+      employeePath,
+    );
   }
 }
 
@@ -641,15 +702,15 @@ export async function addEntryInFirestore(
   const entryPath = `employees/${employeeId}/entries/${entryId}`;
   const payload = buildLeaveEntryCreateFields(adminUid, employeeId, entryData);
 
-  try {
-    await setDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
+  await executeFirestoreWrite(
+    setDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
       ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, entryPath);
-  }
+    }),
+    OperationType.CREATE,
+    entryPath,
+  );
 
   return {
     id: entryId,
@@ -671,14 +732,14 @@ export async function updateEntryInFirestore(
   const entryPath = `employees/${employeeId}/entries/${entryId}`;
   const payload = buildLeaveEntryUpdateFields(adminUid, entryData);
 
-  try {
-    await updateDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
+  await executeFirestoreWrite(
+    updateDoc(doc(db, 'employees', employeeId, 'entries', entryId), {
       ...payload,
       updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, entryPath);
-  }
+    }),
+    OperationType.UPDATE,
+    entryPath,
+  );
 
   return {
     year: payload.year,
@@ -691,16 +752,18 @@ export async function updateEntryInFirestore(
 
 export async function deleteEntryInFirestore(employeeId: string, entryId: string): Promise<void> {
   const entryPath = `employees/${employeeId}/entries/${entryId}`;
-  try {
-    await deleteDoc(doc(db, 'employees', employeeId, 'entries', entryId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, entryPath);
-  }
+  await executeFirestoreWrite(
+    deleteDoc(doc(db, 'employees', employeeId, 'entries', entryId)),
+    OperationType.DELETE,
+    entryPath,
+  );
 }
 
 export async function restoreSampleEmployeesInFirestore(adminUid: string): Promise<Employee[]> {
   const stamp = Date.now().toString(36);
   const batch = writeBatch(db);
+  const restoredEmployees: Employee[] = [];
+  const nowIso = new Date().toISOString();
 
   for (const seedEmp of SEED_EMPLOYEES) {
     const newEmpId = sanitizeFirestoreId(`${seedEmp.id}-${stamp}`, 'emp');
@@ -724,6 +787,7 @@ export async function restoreSampleEmployeesInFirestore(adminUid: string): Promi
       updatedAt: serverTimestamp(),
     });
 
+    const restoredEntries: LeaveEntry[] = [];
     for (const seedEntry of seedEmp.entries) {
       const newEntryId = sanitizeFirestoreId(`${seedEntry.id}-${stamp}`, 'entry');
       const entryRef = doc(db, 'employees', newEmpId, 'entries', newEntryId);
@@ -740,19 +804,35 @@ export async function restoreSampleEmployeesInFirestore(adminUid: string): Promi
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      restoredEntries.push({
+        id: newEntryId,
+        year: entryPayload.year,
+        period: entryPayload.period,
+        particulars: entryPayload.particulars,
+        vl: { earned: entryPayload.vlEarned, deduction: entryPayload.vlDeduction },
+        sl: { earned: entryPayload.slEarned, deduction: entryPayload.slDeduction },
+        createdAt: nowIso,
+      });
     }
+
+    restoredEmployees.push({
+      id: newEmpId,
+      cardNumber: empPayload.cardNumber,
+      name: empPayload.name,
+      employeeEmail: empPayload.employeeEmail,
+      position: empPayload.position,
+      employmentStatus: empPayload.employmentStatus,
+      civilStatus: empPayload.civilStatus,
+      entranceToDuty: empPayload.entranceToDuty,
+      directorateOffice: empPayload.directorateOffice,
+      initialVlBalance: empPayload.initialVlBalance,
+      initialSlBalance: empPayload.initialSlBalance,
+      entries: restoredEntries,
+      createdAt: nowIso,
+    });
   }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'employees');
-  }
-
-  const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
-  const employeeDocs = empSnap.docs.map((docSnap) => ({
-    id: docSnap.id,
-    data: docSnap.data() as Record<string, unknown>,
-  }));
-  return fetchEntriesForEmployees(employeeDocs);
+  await executeFirestoreWrite(batch.commit(), OperationType.WRITE, 'employees');
+  return restoredEmployees;
 }

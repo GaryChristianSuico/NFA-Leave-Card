@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -10,6 +10,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
+import { waitForPendingWrites } from 'firebase/firestore';
 import { Eye, LogOut, ShieldCheck, UserPlus } from 'lucide-react';
 import { AddEmployeeModal } from './components/AddEmployeeModal';
 import { AdminAccessModal } from './components/AdminAccessModal';
@@ -20,13 +21,16 @@ import { LeaveCardHeader } from './components/LeaveCardHeader';
 import { LeaveEntryForm } from './components/LeaveEntryForm';
 import { LeaveLedgerTable } from './components/LeaveLedgerTable';
 import { NfaLogo } from './components/NfaLogo';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfficialLeaveCardSheet } from './components/OfficialLeaveCardSheet';
 import { PrintLeaveCardModal } from './components/PrintLeaveCardModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RosterSummaryView } from './components/RosterSummaryView';
 import { UnauthorizedAccessView } from './components/UnauthorizedAccessView';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from './types/leave';
 import { formatFirebaseAuthError, normalizeAuthEmail } from './utils/authHelpers';
-import { auth, googleProvider } from './utils/firebase';
+import { auth, db, googleProvider } from './utils/firebase';
 import {
   addAdminInFirestore,
   addEntryInFirestore,
@@ -83,8 +87,12 @@ export default function App() {
   );
   const [isDbLoading, setIsDbLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  const isOnline = useOnlineStatus();
+  const wasOfflineRef = useRef(!isOnline);
 
   const [activeView, setActiveView] = useState<ActiveView>('card');
   const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
@@ -139,6 +147,10 @@ export default function App() {
       const message = parseReadableError(error, 'Failed to load your leave cards from Firestore.');
       if (message.includes('Missing or insufficient permissions')) {
         setFatalError(error instanceof Error ? error : new Error(message));
+      } else if (message.includes('the client is offline')) {
+        setDbError(
+          'You are currently offline and no cached leave cards were found on this device yet. Connect to the internet once to sync your data for offline access.',
+        );
       } else {
         setDbError(message);
       }
@@ -151,6 +163,41 @@ export default function App() {
     if (!authReady || !user || !isEmailVerified) return;
     void loadAccountAndEmployees(user);
   }, [authReady, user, isEmailVerified, loadAccountAndEmployees]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true;
+      return;
+    }
+
+    if (!wasOfflineRef.current || !authReady || !user || !isEmailVerified) {
+      return;
+    }
+
+    wasOfflineRef.current = false;
+    let cancelled = false;
+
+    const syncAfterReconnect = async () => {
+      setIsSyncingOffline(true);
+      try {
+        await waitForPendingWrites(db);
+        if (!cancelled) {
+          await loadAccountAndEmployees(user);
+        }
+      } catch {
+        // Keep current cached view; user can retry if network dropped again
+      } finally {
+        if (!cancelled) {
+          setIsSyncingOffline(false);
+        }
+      }
+    };
+
+    void syncAfterReconnect();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, authReady, user, isEmailVerified, loadAccountAndEmployees]);
 
   useEffect(() => {
     saveSelectedEmployeeId(selectedEmployeeId);
@@ -650,6 +697,7 @@ export default function App() {
 
         {/* Zone 3: Primary Actions + Signed-in Personal Account */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <PWAInstallButton />
           {isAdmin && (
             <>
               <button
@@ -886,6 +934,8 @@ export default function App() {
           />
         </>
       )}
+
+      <OfflineIndicator isSyncing={isSyncingOffline} />
     </div>
   );
 }
