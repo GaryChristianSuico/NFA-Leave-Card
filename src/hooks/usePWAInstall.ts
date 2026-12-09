@@ -5,8 +5,13 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-export function detectMobileOrTabletDevice(userAgent: string, maxTouchPoints = 0, viewportWidth = 1440): boolean {
-  if (viewportWidth < 1024) {
+export function detectMobileOrTabletDevice(
+  userAgent: string,
+  maxTouchPoints = 0,
+  viewportWidth = 1440,
+  isTouchOnlyPointer = false,
+): boolean {
+  if (viewportWidth < 768) {
     return true;
   }
   const ua = userAgent.toLowerCase();
@@ -17,7 +22,20 @@ export function detectMobileOrTabletDevice(userAgent: string, maxTouchPoints = 0
   if (maxTouchPoints > 1 && /macintosh/i.test(ua)) {
     return true;
   }
+  if (isTouchOnlyPointer) {
+    return true;
+  }
   return false;
+}
+
+function getIsTouchOnlyPointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return (
+    window.matchMedia('(pointer: coarse)').matches &&
+    !window.matchMedia('(any-pointer: fine)').matches
+  );
 }
 
 export function usePWAInstall() {
@@ -30,6 +48,7 @@ export function usePWAInstall() {
           window.navigator.userAgent,
           window.navigator.maxTouchPoints ?? 0,
           window.innerWidth,
+          getIsTouchOnlyPointer(),
         )
       : false,
   );
@@ -50,6 +69,7 @@ export function usePWAInstall() {
           window.navigator.userAgent,
           window.navigator.maxTouchPoints ?? 0,
           window.innerWidth,
+          getIsTouchOnlyPointer(),
         ),
       );
     };

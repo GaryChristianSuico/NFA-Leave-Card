@@ -32,7 +32,7 @@ export function PWAInstallButton() {
         aria-label="Install NFA Leave Card app for offline access"
         title="Install app for offline access"
         data-testid="pwa-install-button"
-        className="no-print hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A5F] bg-[#1E3A5F]/[0.07] border border-[#1E3A5F]/25 rounded-md hover:bg-[#1E3A5F]/15 hover:border-[#1E3A5F]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A5F] bg-[#1E3A5F]/[0.07] border border-[#1E3A5F]/25 rounded-md hover:bg-[#1E3A5F]/15 hover:border-[#1E3A5F]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Download className="w-3.5 h-3.5" aria-hidden="true" />
         <span>Install App</span>
