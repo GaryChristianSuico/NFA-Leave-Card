@@ -32,7 +32,6 @@ export function LeaveCardHeader({
 
   const avatarSrc = getSafeAvatarSrc(linkedProfile?.customPhotoURL, linkedProfile?.photoURL);
   const initials = getEmployeeInitials(employee.name);
-  const contactHint = linkedProfile?.contactNumber?.trim() || 'Tap for info';
 
   return (
     <section className="w-full min-w-0 bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -51,8 +50,8 @@ export function LeaveCardHeader({
         </div>
 
         <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3">
-            <div className="text-left sm:text-right sm:pr-1">
+          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3 min-w-0">
+            <div className="text-left sm:text-right sm:pr-1 shrink-0">
               <span className="block text-[11px] font-medium text-slate-500">Card No.</span>
               <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
                 {employee.cardNumber || '—'}
@@ -65,7 +64,7 @@ export function LeaveCardHeader({
               aria-label={`View profile information for ${employee.name}`}
               title="Click or tap to view employee profile & contact info"
               data-testid="employee-card-profile-face"
-              className="no-print group inline-flex items-center gap-2.5 min-h-[44px] p-1 pr-3 rounded-full bg-white border border-slate-200 hover:border-[#1E3A5F]/40 hover:bg-slate-50 shadow-xs transition-all cursor-pointer"
+              className="no-print group inline-flex items-center gap-2.5 min-h-[44px] min-w-0 max-w-[240px] sm:max-w-[260px] p-1 pr-3.5 rounded-full bg-white border border-slate-200 hover:border-[#1E3A5F]/40 hover:bg-slate-50 shadow-xs transition-all cursor-pointer"
             >
               {avatarSrc ? (
                 <img
@@ -79,12 +78,12 @@ export function LeaveCardHeader({
                   {initials || <UserRound className="w-5 h-5" aria-hidden="true" />}
                 </div>
               )}
-              <div className="text-left min-w-0">
-                <span className="block text-[11px] font-semibold text-slate-800 group-hover:text-[#1E3A5F] leading-tight">
-                  Profile
+              <div className="text-left min-w-0 flex-1">
+                <span className="block text-[11px] font-semibold text-slate-800 group-hover:text-[#1E3A5F] leading-tight truncate">
+                  {employee.name}
                 </span>
-                <span className="block text-[10px] text-slate-500 leading-tight mt-0.5 truncate max-w-[104px]">
-                  {contactHint}
+                <span className="block text-[10px] text-slate-500 leading-tight mt-0.5 truncate">
+                  Tap for info
                 </span>
               </div>
             </button>
