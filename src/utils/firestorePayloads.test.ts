@@ -10,12 +10,14 @@ import {
   buildLeaveEntryUpdateFields,
   buildPrimaryAdminConfigFields,
   buildUserAccountFields,
+  buildUserProfileUpdateFields,
   emailToAdminDocId,
   isPrimaryAdminEmail,
   isValidEmailAddress,
   isValidFirestoreId,
   mapStoredDocsToAdmins,
   mapStoredDocsToEmployees,
+  mapStoredUserAccount,
   resolveUserAccessRole,
   sanitizeFirestoreId,
   sortLeaveEntriesChronologically,
@@ -190,6 +192,38 @@ test('buildUserAccountFields provides valid defaults when displayName/photoURL a
   assert.equal(fields.email, 'juan.delacruz@gmail.com');
   assert.equal(fields.photoURL, '');
   assert.equal(isValidFirestoreId(fields.uid), true);
+});
+
+test('buildUserProfileUpdateFields and mapStoredUserAccount sanitize customPhotoURL and contactNumber', () => {
+  const sanitized = buildUserProfileUpdateFields({
+    customPhotoURL: 'data:image/svg+xml;base64,PHN2Zz4=',
+    contactNumber: '  +63   917 555-1234  ',
+  });
+  assert.equal(sanitized.customPhotoURL, '');
+  assert.equal(sanitized.contactNumber, '+63 917 555-1234');
+
+  const valid = buildUserProfileUpdateFields({
+    customPhotoURL: 'data:image/jpeg;base64,ABC123==',
+    contactNumber: '09171234567',
+  });
+  assert.equal(valid.customPhotoURL, 'data:image/jpeg;base64,ABC123==');
+  assert.equal(valid.contactNumber, '09171234567');
+
+  const mapped = mapStoredUserAccount(
+    {
+      uid: 'u1',
+      displayName: 'Maria',
+      email: 'maria@nfa.gov.ph',
+      photoURL: 'https://lh3.googleusercontent.com/a/photo',
+    },
+    {
+      customPhotoURL: 'data:image/png;base64,iVBORw0KGgo=',
+      contactNumber: '+63 917 555 1234',
+    },
+  );
+  assert.equal(mapped.customPhotoURL, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(mapped.contactNumber, '+63 917 555 1234');
+  assert.equal(mapped.photoURL, 'https://lh3.googleusercontent.com/a/photo');
 });
 
 test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeEmail, and protects createdByUid', () => {

@@ -30,6 +30,18 @@
           "maxLength": 500,
           "description": "Optional profile avatar URL from Google Auth."
         },
+        "customPhotoURL": {
+          "type": "string",
+          "maxLength": 70000,
+          "pattern": "^(|https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional user-uploaded square profile picture data URL or HTTPS avatar URL."
+        },
+        "contactNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^[0-9+()\\-\\s]*$",
+          "description": "Optional user contact phone number."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -39,6 +51,11 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of the user's most recent sign-in."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile fields were last updated."
         }
       },
       "required": ["uid", "displayName", "email", "createdAt", "lastLoginAt"]

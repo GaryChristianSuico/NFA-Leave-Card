@@ -14,7 +14,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { SEED_EMPLOYEES } from '../data/seedEmployees';
-import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from '../types/leave';
+import type {
+  AdminRecord,
+  Employee,
+  LeaveEntry,
+  UserAccessRole,
+  UserProfile,
+} from '../types/leave';
 import { OperationType, db, handleFirestoreError } from './firebase';
 import {
   type EmployeeInputPayload,
@@ -27,10 +33,12 @@ import {
   buildLeaveEntryUpdateFields,
   buildPrimaryAdminConfigFields,
   buildUserAccountFields,
+  buildUserProfileUpdateFields,
   emailToAdminDocId,
   isValidEmailAddress,
   mapStoredDocsToAdmins,
   mapStoredDocsToEmployees,
+  mapStoredUserAccount,
   normalizeEmail,
   resolveUserAccessRole,
   sanitizeFirestoreId,
@@ -93,19 +101,27 @@ async function executeFirestoreWrite(
   }
 }
 
-export async function syncUserAccountOnLogin(user: User): Promise<void> {
-  if (isBrowserOffline()) {
-    return;
-  }
-
+export async function syncUserAccountOnLogin(user: User): Promise<UserProfile> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
+
+  if (isBrowserOffline()) {
+    try {
+      const cachedSnap = await getDoc(userRef);
+      return mapStoredUserAccount(
+        user,
+        cachedSnap.exists() ? (cachedSnap.data() as Record<string, unknown>) : null,
+      );
+    } catch {
+      return mapStoredUserAccount(user);
+    }
+  }
 
   let existingSnap;
   try {
     existingSnap = await getDoc(userRef);
   } catch (error) {
-    if (isBrowserOffline()) return;
+    if (isBrowserOffline()) return mapStoredUserAccount(user);
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
@@ -126,9 +142,10 @@ export async function syncUserAccountOnLogin(user: User): Promise<void> {
       OperationType.CREATE,
       userPath,
     );
-    return;
+    return mapStoredUserAccount(user);
   }
 
+  const storedData = existingSnap.data() as Record<string, unknown>;
   await executeFirestoreWrite(
     updateDoc(userRef, {
       displayName: profileFields.displayName,
@@ -139,6 +156,60 @@ export async function syncUserAccountOnLogin(user: User): Promise<void> {
     OperationType.UPDATE,
     userPath,
   );
+  return mapStoredUserAccount(user, storedData);
+}
+
+export async function updateUserProfileInFirestore(
+  user: User,
+  input: { customPhotoURL?: string | null; contactNumber?: string | null },
+): Promise<UserProfile> {
+  const userPath = `users/${user.uid}`;
+  const userRef = doc(db, 'users', user.uid);
+  const sanitized = buildUserProfileUpdateFields(input);
+
+  let existingSnap = null;
+  try {
+    existingSnap = await getDoc(userRef);
+  } catch (error) {
+    if (!isBrowserOffline()) {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+  }
+
+  if (!existingSnap || !existingSnap.exists()) {
+    const baseFields = buildUserAccountFields({
+      uid: user.uid,
+      displayName: user.displayName,
+      email: user.email,
+      photoURL: user.photoURL,
+    });
+    await executeFirestoreWrite(
+      setDoc(userRef, {
+        ...baseFields,
+        ...sanitized,
+        createdAt: serverTimestamp(),
+        lastLoginAt: serverTimestamp(),
+      }),
+      OperationType.CREATE,
+      userPath,
+    );
+    return mapStoredUserAccount(user, sanitized);
+  }
+
+  await executeFirestoreWrite(
+    updateDoc(userRef, {
+      customPhotoURL: sanitized.customPhotoURL,
+      contactNumber: sanitized.contactNumber,
+      updatedAt: serverTimestamp(),
+    }),
+    OperationType.UPDATE,
+    userPath,
+  );
+
+  return mapStoredUserAccount(user, {
+    ...(existingSnap.data() as Record<string, unknown>),
+    ...sanitized,
+  });
 }
 
 async function fetchActivePrimaryAdminEmail(): Promise<string> {

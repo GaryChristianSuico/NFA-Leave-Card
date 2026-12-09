@@ -1,5 +1,17 @@
-import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from '../types/leave';
+import type {
+  AdminRecord,
+  Employee,
+  LeaveEntry,
+  UserAccessRole,
+  UserProfile,
+} from '../types/leave';
 import { roundLeave, sortEmployeesAlphabetically } from './leaveCalculator';
+import {
+  CONTACT_NUMBER_MAX_LENGTH,
+  PROFILE_PHOTO_MAX_CHARS,
+  normalizeContactNumber,
+  sanitizeAvatarUrl,
+} from './profileHelpers';
 
 export const PRIMARY_ADMIN_EMAIL = 'christiansuico678@gmail.com';
 export const ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
@@ -12,6 +24,8 @@ export const BLUEPRINT_LIMITS = {
     displayNameMax: 120,
     emailMax: 254,
     photoURLMax: 500,
+    customPhotoURLMax: PROFILE_PHOTO_MAX_CHARS,
+    contactNumberMax: CONTACT_NUMBER_MAX_LENGTH,
   },
   admin: {
     displayNameMax: 120,
@@ -147,6 +161,57 @@ export function buildUserAccountFields(input: {
     displayName,
     email: email.length >= 3 ? email : 'user@example.com',
     photoURL,
+  };
+}
+
+export function buildUserProfileUpdateFields(input: {
+  customPhotoURL?: string | null;
+  contactNumber?: string | null;
+}) {
+  const safePhoto = sanitizeAvatarUrl(input.customPhotoURL).slice(
+    0,
+    BLUEPRINT_LIMITS.user.customPhotoURLMax,
+  );
+  const rawContact = normalizeContactNumber(input.contactNumber);
+  const safeContact = /^[0-9+()\-\s]*$/.test(rawContact)
+    ? rawContact.slice(0, BLUEPRINT_LIMITS.user.contactNumberMax)
+    : '';
+
+  return {
+    customPhotoURL: safePhoto,
+    contactNumber: safeContact,
+  };
+}
+
+export function mapStoredUserAccount(
+  fallback: {
+    uid: string;
+    displayName?: string | null;
+    email?: string | null;
+    photoURL?: string | null;
+  },
+  storedData?: Record<string, unknown> | null,
+): UserProfile {
+  const base = buildUserAccountFields(fallback);
+  const customPhotoURL = sanitizeAvatarUrl(
+    typeof storedData?.customPhotoURL === 'string' ? storedData.customPhotoURL : '',
+  );
+  const contactNumber = normalizeContactNumber(
+    typeof storedData?.contactNumber === 'string' ? storedData.contactNumber : '',
+  );
+  return {
+    uid: base.uid,
+    displayName:
+      typeof storedData?.displayName === 'string' && storedData.displayName.trim()
+        ? storedData.displayName.trim().slice(0, BLUEPRINT_LIMITS.user.displayNameMax)
+        : base.displayName,
+    email:
+      typeof storedData?.email === 'string' && storedData.email.trim()
+        ? normalizeEmail(storedData.email)
+        : base.email,
+    photoURL: base.photoURL,
+    customPhotoURL,
+    contactNumber: /^[0-9+()\-\s]*$/.test(contactNumber) ? contactNumber : '',
   };
 }
 

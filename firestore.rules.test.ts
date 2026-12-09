@@ -75,6 +75,76 @@ function evaluateUserRead(
   return 'ALLOW';
 }
 
+const PHOTO_DATA_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const HTTPS_URL_REGEX = /^https:\/\/[^\s]+$/;
+const CONTACT_REGEX = /^[0-9+()\-\s]*$/;
+
+function isSafeProfilePhotoUrl(val: unknown): boolean {
+  return (
+    typeof val === 'string' &&
+    val.length <= 70000 &&
+    (val === '' || PHOTO_DATA_REGEX.test(val) || HTTPS_URL_REGEX.test(val))
+  );
+}
+
+function evaluateUserProfileUpdate(
+  auth: AuthContext | null,
+  pathUserId: string,
+  existingDoc: Record<string, unknown>,
+  nextDoc: Record<string, unknown>,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!auth || !auth.emailVerified || auth.uid !== pathUserId || !isValidId(pathUserId)) {
+    return 'PERMISSION_DENIED';
+  }
+  const allowedKeys = [
+    'uid',
+    'displayName',
+    'email',
+    'photoURL',
+    'customPhotoURL',
+    'contactNumber',
+    'createdAt',
+    'lastLoginAt',
+    'updatedAt',
+  ];
+  const requiredKeys = ['uid', 'displayName', 'email', 'createdAt', 'lastLoginAt'];
+  const keys = Object.keys(nextDoc);
+  if (!requiredKeys.every((k) => k in nextDoc) || !keys.every((k) => allowedKeys.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    nextDoc.uid !== pathUserId ||
+    nextDoc.uid !== auth.uid ||
+    nextDoc.uid !== existingDoc.uid ||
+    nextDoc.createdAt !== existingDoc.createdAt ||
+    !isBoundedString(nextDoc.displayName, 1, 120) ||
+    !isBoundedString(nextDoc.email, 3, 254) ||
+    ('customPhotoURL' in nextDoc && !isSafeProfilePhotoUrl(nextDoc.customPhotoURL)) ||
+    ('contactNumber' in nextDoc &&
+      (!isBoundedString(nextDoc.contactNumber, 0, 30) || !CONTACT_REGEX.test(nextDoc.contactNumber)))
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+
+  const changedKeys = new Set<string>();
+  for (const k of new Set([...Object.keys(existingDoc), ...keys])) {
+    if (existingDoc[k] !== nextDoc[k]) {
+      changedKeys.add(k);
+    }
+  }
+
+  const allowedProfileChangeKeys = new Set(['customPhotoURL', 'contactNumber', 'updatedAt']);
+  if (
+    nextDoc.lastLoginAt === existingDoc.lastLoginAt &&
+    nextDoc.updatedAt === REQUEST_TIME &&
+    Array.from(changedKeys).every((k) => allowedProfileChangeKeys.has(k))
+  ) {
+    return 'ALLOW';
+  }
+
+  return 'PERMISSION_DENIED';
+}
+
 function evaluateAdminWrite(
   auth: AuthContext | null,
   op: 'create' | 'delete',
@@ -299,6 +369,7 @@ test('firestore.rules file contains all RBAC and Eight Pillars primitives', () =
   assert.match(RULES_TEXT, /isValidPrimaryAdminConfig/);
   assert.match(RULES_TEXT, /isValidEmployeeCard/);
   assert.match(RULES_TEXT, /isValidLeaveEntryRecord/);
+  assert.match(RULES_TEXT, /isSafeProfilePhotoUrl/);
   assert.match(RULES_TEXT, /affectedKeys\(\)\.hasOnly/);
 });
 
@@ -589,5 +660,97 @@ test('Dirty Dozen 6-12: Read-only self-view isolation, mutation blocking, ghost 
       true,
     ),
     'ALLOW',
+  );
+});
+
+test('Self-service profile edits: admins and read-only employees can update own photo and contact safely', () => {
+  const empAuth: AuthContext = { uid: 'uid-emp-1', email: 'juan@gmail.com', emailVerified: true };
+  const otherAuth: AuthContext = { uid: 'uid-other', email: 'ana@gmail.com', emailVerified: true };
+  const unverifiedAuth: AuthContext = { uid: 'uid-emp-1', email: 'juan@gmail.com', emailVerified: false };
+
+  const existingUserDoc = {
+    uid: 'uid-emp-1',
+    displayName: 'Juan Dela Cruz',
+    email: 'juan@gmail.com',
+    photoURL: '',
+    createdAt: '2026-01-01T00:00:00Z',
+    lastLoginAt: '2026-12-08T00:00:00Z',
+  };
+
+  // Positive: verified owner updates customPhotoURL & contactNumber with server timestamp
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      customPhotoURL: 'data:image/jpeg;base64,AAAA',
+      contactNumber: '+63 917 123 4567',
+      updatedAt: REQUEST_TIME,
+    }),
+    'ALLOW',
+  );
+
+  // Blocked: cross-user update
+  assert.equal(
+    evaluateUserProfileUpdate(otherAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      contactNumber: '09171234567',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Blocked: unverified email
+  assert.equal(
+    evaluateUserProfileUpdate(unverifiedAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      contactNumber: '09171234567',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Blocked: unsafe SVG / javascript URL
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      customPhotoURL: 'data:image/svg+xml;base64,PHN2Zz4=',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      customPhotoURL: 'javascript:alert(1)',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Blocked: invalid contact chars or oversized phone
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      contactNumber: '<script>123</script>',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+
+  // Blocked: ghost role field or forged timestamp
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      role: 'admin',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      contactNumber: '09171234567',
+      updatedAt: '2026-12-08T00:00:00Z',
+    }),
+    'PERMISSION_DENIED',
   );
 });

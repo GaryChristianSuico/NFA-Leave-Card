@@ -25,11 +25,18 @@ import { NfaLogo } from './components/NfaLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfficialLeaveCardSheet } from './components/OfficialLeaveCardSheet';
 import { PrintLeaveCardModal } from './components/PrintLeaveCardModal';
+import { ProfileModal } from './components/ProfileModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RosterSummaryView } from './components/RosterSummaryView';
 import { UnauthorizedAccessView } from './components/UnauthorizedAccessView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import type { AdminRecord, Employee, LeaveEntry, UserAccessRole } from './types/leave';
+import type {
+  AdminRecord,
+  Employee,
+  LeaveEntry,
+  UserAccessRole,
+  UserProfile,
+} from './types/leave';
 import { formatFirebaseAuthError, normalizeAuthEmail } from './utils/authHelpers';
 import { auth, db, googleProvider } from './utils/firebase';
 import {
@@ -45,7 +52,9 @@ import {
   transferPrimaryAdminInFirestore,
   updateEmployeeInFirestore,
   updateEntryInFirestore,
+  updateUserProfileInFirestore,
 } from './utils/firestoreLedger';
+import { getSafeAvatarSrc } from './utils/profileHelpers';
 import {
   computeLeaveLedger,
   sortEmployeesAlphabetically,
@@ -74,6 +83,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [userRole, setUserRole] = useState<UserAccessRole | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
@@ -98,6 +108,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('card');
   const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
@@ -115,6 +126,7 @@ export default function App() {
       setVerificationError(null);
       if (!firebaseUser) {
         setUserRole(null);
+        setUserProfile(null);
         setEmployees([]);
         setAdmins([]);
         setDbError(null);
@@ -129,7 +141,8 @@ export default function App() {
     setIsDbLoading(true);
     setDbError(null);
     try {
-      await syncUserAccountOnLogin(signedInUser);
+      const loadedProfile = await syncUserAccountOnLogin(signedInUser);
+      setUserProfile(loadedProfile);
       const session = await loadSessionAccessAndEmployees(signedInUser);
       setUserRole(session.role);
       setEmployees(session.employees);
@@ -329,6 +342,7 @@ export default function App() {
     setIsPrintModalOpen(false);
     setIsEmployeeModalOpen(false);
     setIsAdminModalOpen(false);
+    setIsProfileModalOpen(false);
     setVerificationError(null);
     setVerificationStatus(null);
     await signOut(auth);
@@ -590,6 +604,26 @@ export default function App() {
     }
   };
 
+  const handleSaveUserProfile = async (data: {
+    customPhotoURL: string;
+    contactNumber: string;
+  }) => {
+    if (!user) return;
+    setIsSaving(true);
+    try {
+      const updated = await updateUserProfileInFirestore(user, data);
+      setUserProfile(updated);
+    } catch (error) {
+      const message = parseReadableError(error, 'Failed to update profile settings.');
+      if (message.includes('Missing or insufficient permissions')) {
+        setFatalError(error instanceof Error ? error : new Error(message));
+      }
+      throw new Error(message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const defaultEntryYear = useMemo(() => {
     if (selectedEmployee && selectedEmployee.entries.length > 0) {
       return selectedEmployee.entries[selectedEmployee.entries.length - 1].year;
@@ -647,6 +681,15 @@ export default function App() {
   }
 
   const canViewEmployees = isAdmin || (isReadOnlyEmployee && employees.length > 1);
+  const resolvedProfile: UserProfile = userProfile ?? {
+    uid: user.uid,
+    displayName: user.displayName || user.email || 'NFA User',
+    email: user.email || '',
+    photoURL: user.photoURL || '',
+    customPhotoURL: '',
+    contactNumber: '',
+  };
+  const headerAvatarSrc = getSafeAvatarSrc(resolvedProfile.customPhotoURL, user.photoURL);
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F4F6F9] text-slate-900">
@@ -737,25 +780,34 @@ export default function App() {
             </span>
           )}
 
-          <div className="flex items-center gap-2 md:pl-2 md:border-l md:border-slate-200">
-            {user.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName ?? user.email ?? 'Account'}
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-full border border-slate-200 object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-7 h-7 rounded-full bg-[#1E3A5F] text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                {(user.displayName ?? user.email ?? 'U').slice(0, 1).toUpperCase()}
-              </div>
-            )}
-            <span
-              title={user.email ?? user.displayName ?? undefined}
-              className="hidden lg:inline max-w-[140px] truncate text-xs font-medium text-slate-700"
+          <div className="flex items-center gap-1.5 md:pl-2 md:border-l md:border-slate-200">
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              aria-label="Edit profile"
+              title="Edit profile picture and contact number"
+              data-testid="profile-button"
+              className="inline-flex items-center gap-2 min-h-[36px] px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
             >
-              {user.displayName || user.email}
-            </span>
+              {headerAvatarSrc ? (
+                <img
+                  src={headerAvatarSrc}
+                  alt={resolvedProfile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 rounded-full border border-slate-300 object-cover shrink-0"
+                />
+              ) : (
+                <div className="w-7 h-7 rounded-full bg-[#1E3A5F] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                  {resolvedProfile.displayName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <span
+                title={resolvedProfile.email || resolvedProfile.displayName}
+                className="hidden lg:inline max-w-[140px] truncate text-xs font-medium text-slate-700"
+              >
+                {resolvedProfile.displayName}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -937,6 +989,15 @@ export default function App() {
           />
         </>
       )}
+
+      <ProfileModal
+        isOpen={isProfileModalOpen}
+        profile={resolvedProfile}
+        role={userRole}
+        isSaving={isSaving}
+        onClose={() => setIsProfileModalOpen(false)}
+        onSave={handleSaveUserProfile}
+      />
 
       <MobileBottomNav
         activeView={activeView}

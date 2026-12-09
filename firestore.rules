@@ -78,16 +78,39 @@ service cloud.firestore {
       return (val is int || val is float) && val >= 0 && val <= 100000;
     }
 
+    function isSafeProfilePhotoUrl(val) {
+      return val is string &&
+        val.size() <= 70000 &&
+        (
+          val == '' ||
+          val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') ||
+          val.matches('^https://[^\\s]+$')
+        );
+    }
+
     function isValidUserAccount(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'lastLoginAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'lastLoginAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'customPhotoURL',
+          'contactNumber',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ]) &&
         data.uid == userId &&
         data.uid == request.auth.uid &&
         isBoundedString(data.displayName, 1, 120) &&
         isBoundedString(data.email, 3, 254) &&
         (!('photoURL' in data) || isBoundedString(data.photoURL, 0, 500)) &&
+        (!('customPhotoURL' in data) || isSafeProfilePhotoUrl(data.customPhotoURL)) &&
+        (!('contactNumber' in data) || (isBoundedString(data.contactNumber, 0, 30) && data.contactNumber.matches('^[0-9+()\\-\\s]*$'))) &&
         data.createdAt is timestamp &&
-        data.lastLoginAt is timestamp;
+        data.lastLoginAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidAdminRecord(data, adminId) {
@@ -218,13 +241,20 @@ service cloud.firestore {
       allow create: if isVerifiedOwner(userId) &&
         isValidUserAccount(incoming(), userId) &&
         incoming().createdAt == request.time &&
-        incoming().lastLoginAt == request.time;
+        incoming().lastLoginAt == request.time &&
+        !('updatedAt' in incoming());
       allow update: if isVerifiedOwner(userId) &&
         isValidUserAccount(incoming(), userId) &&
         incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().lastLoginAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'lastLoginAt']);
+        incoming().createdAt == existing().createdAt && (
+          // Action: Sync Firebase Auth profile on login
+          (incoming().lastLoginAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'lastLoginAt'])) ||
+          // Action: Self-service profile picture and contact number edit
+          (incoming().lastLoginAt == existing().lastLoginAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customPhotoURL', 'contactNumber', 'updatedAt']))
+        );
       allow delete: if false;
 
       // Legacy per-user storage kept read/delete-only for automatic migration to shared /employees

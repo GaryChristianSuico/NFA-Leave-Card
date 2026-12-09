@@ -79,3 +79,12 @@ export interface AdminRecord {
   isPrimary: boolean;
   createdAt: string;
 }
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  customPhotoURL: string;
+  contactNumber: string;
+}
