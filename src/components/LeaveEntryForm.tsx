@@ -217,17 +217,17 @@ export function LeaveEntryForm({
   return (
     <section
       aria-label="Add Leave Card Entry"
-      className="no-print bg-white border border-slate-200 rounded-lg p-5"
+      className="no-print w-full min-w-0 bg-white border border-slate-200 rounded-lg p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-sm font-semibold text-slate-900">Record Leave Entry</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Select a leave preset, pick start and end dates, and review earned credits and deductions.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-auto min-w-0 flex flex-wrap items-center gap-2">
           <label htmlFor="entry-preset" className="text-xs font-medium text-slate-600 whitespace-nowrap">
             Preset:
           </label>
@@ -235,7 +235,7 @@ export function LeaveEntryForm({
             id="entry-preset"
             value={selectedPresetId}
             onChange={(e) => handleSelectPreset(e.target.value)}
-            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F] cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F] cursor-pointer"
           >
             {LEAVE_PRESET_OPTIONS.map((preset, index) => (
               <option key={preset.id} value={preset.id}>
@@ -282,7 +282,7 @@ export function LeaveEntryForm({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-4 min-w-0">
               <label htmlFor="leave-start-date" className="block text-xs font-medium text-slate-700 mb-1">
                 Start Date
               </label>
@@ -291,11 +291,11 @@ export function LeaveEntryForm({
                 type="date"
                 value={activeSchedule.startDate}
                 onChange={(e) => handleStartDateChange(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                className="w-full min-w-0 px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
               />
             </div>
 
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-4 min-w-0">
               <label htmlFor="leave-end-date" className="block text-xs font-medium text-slate-700 mb-1">
                 End Date
               </label>
@@ -305,7 +305,7 @@ export function LeaveEntryForm({
                 min={activeSchedule.startDate || undefined}
                 value={activeSchedule.endDate}
                 onChange={(e) => handleEndDateChange(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                className="w-full min-w-0 px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
               />
             </div>
 

@@ -17,7 +17,7 @@ export function OfflineIndicator({ isSyncing = false }: OfflineIndicatorProps) {
       role="status"
       aria-live="polite"
       data-testid="offline-status-banner"
-      className={`no-print fixed bottom-4 left-4 z-40 flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium shadow-md border ${
+      className={`no-print fixed bottom-[4.5rem] md:bottom-4 left-3 right-3 sm:right-auto sm:left-4 max-w-[calc(100vw-1.5rem)] z-40 flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium shadow-md border ${
         isOnline
           ? 'bg-emerald-700 text-white border-emerald-800'
           : 'bg-amber-600 text-white border-amber-700'

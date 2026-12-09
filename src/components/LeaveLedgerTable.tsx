@@ -94,9 +94,9 @@ export function LeaveLedgerTable({
   return (
     <section
       aria-label="Employee Leave Card Ledger"
-      className="bg-white border border-slate-200 rounded-lg overflow-hidden"
+      className="w-full min-w-0 bg-white border border-slate-200 rounded-lg overflow-hidden"
     >
-      <div className="overflow-x-auto">
+      <div className="w-full min-w-0 overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>
             {/* Group Header Row matching NFA Leave Card */}

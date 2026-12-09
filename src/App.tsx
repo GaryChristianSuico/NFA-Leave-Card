@@ -20,6 +20,7 @@ import { GoogleSignInGate } from './components/GoogleSignInGate';
 import { LeaveCardHeader } from './components/LeaveCardHeader';
 import { LeaveEntryForm } from './components/LeaveEntryForm';
 import { LeaveLedgerTable } from './components/LeaveLedgerTable';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { NfaLogo } from './components/NfaLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfficialLeaveCardSheet } from './components/OfficialLeaveCardSheet';
@@ -645,29 +646,31 @@ export default function App() {
     );
   }
 
+  const canViewEmployees = isAdmin || (isReadOnlyEmployee && employees.length > 1);
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900">
-      {/* Top Bar: strict 3-zone contract */}
-      <header className="no-print h-14 px-3 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-6 shrink-0">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F4F6F9] text-slate-900">
+      {/* Top Bar: compact sticky header on mobile, strict 3-zone contract on desktop */}
+      <header className="no-print sticky top-0 z-30 h-12 px-3 sm:px-6 bg-white/95 backdrop-blur-md border-b border-slate-200 flex items-center justify-between gap-2 md:static md:h-14 md:gap-6 md:bg-white shrink-0">
         {/* Zone 1: Brand wordmark */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setActiveView('card');
             }}
-            className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#1E3A5F] hover:text-[#294973] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 min-w-0 text-sm sm:text-base font-bold tracking-tight text-[#1E3A5F] hover:text-[#294973] transition-colors"
           >
-            <NfaLogo className="w-7 h-7" />
-            <span>NFA Leave Card</span>
+            <NfaLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
+            <span className="truncate">NFA Leave Card</span>
           </a>
         </div>
 
-        {/* Zone 2: Concise single-line navigation */}
+        {/* Zone 2: Concise single-line navigation (desktop/tablet; moved to bottom nav on mobile) */}
         <nav
           aria-label="Primary"
-          className="flex items-center gap-2 sm:gap-4 text-xs sm:text-sm font-medium shrink-0"
+          className="hidden md:flex items-center gap-4 text-sm font-medium shrink-0"
         >
           <button
             type="button"
@@ -680,7 +683,7 @@ export default function App() {
           >
             {isReadOnlyEmployee ? 'My Leave Card' : 'Leave Card'}
           </button>
-          {(isAdmin || (isReadOnlyEmployee && employees.length > 1)) && (
+          {canViewEmployees && (
             <button
               type="button"
               onClick={() => setActiveView('employees')}
@@ -699,7 +702,7 @@ export default function App() {
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <PWAInstallButton />
           {isAdmin && (
-            <>
+            <div className="hidden md:flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsAdminModalOpen(true)}
@@ -708,7 +711,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#1E3A5F]" aria-hidden="true" />
-                <span className="hidden sm:inline">Admins</span>
+                <span>Admins</span>
               </button>
 
               {activeView === 'card' && (
@@ -717,24 +720,24 @@ export default function App() {
                   onClick={handleOpenCreateEmployee}
                   disabled={isSaving || isDbLoading}
                   aria-label="Add Employee"
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1E3A5F] rounded-md hover:bg-[#294973] active:bg-[#162D4A] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 lg:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1E3A5F] rounded-md hover:bg-[#294973] active:bg-[#162D4A] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Add Employee</span>
-                  <span className="sm:hidden">Add</span>
+                  <span className="hidden lg:inline">Add Employee</span>
+                  <span className="lg:hidden">Add</span>
                 </button>
               )}
-            </>
+            </div>
           )}
 
           {isReadOnlyEmployee && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap">
               <Eye className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
               <span>Read-Only</span>
             </span>
           )}
 
-          <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+          <div className="flex items-center gap-2 md:pl-2 md:border-l md:border-slate-200">
             {user.photoURL ? (
               <img
                 src={user.photoURL}
@@ -749,7 +752,7 @@ export default function App() {
             )}
             <span
               title={user.email ?? user.displayName ?? undefined}
-              className="hidden md:inline max-w-[140px] truncate text-xs font-medium text-slate-700"
+              className="hidden lg:inline max-w-[140px] truncate text-xs font-medium text-slate-700"
             >
               {user.displayName || user.email}
             </span>
@@ -758,10 +761,10 @@ export default function App() {
               onClick={() => void handleSignOut()}
               aria-label="Sign out"
               title="Sign out"
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 px-2 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
+              <span className="hidden lg:inline">Sign out</span>
             </button>
           </div>
         </div>
@@ -769,14 +772,14 @@ export default function App() {
 
       {/* Workspace Body */}
       <div
-        className={`flex-1 flex min-h-0 ${
+        className={`flex-1 flex min-w-0 min-h-0 ${
           isExportModalOpen || isPrintModalOpen || (activeView === 'card' && selectedEmployee)
             ? 'no-print'
             : ''
         }`}
       >
-        <main className="flex-1 min-w-0 p-4 sm:p-6 overflow-y-auto print-full-width">
-          <div className="max-w-[1240px] mx-auto space-y-5 print-full-width">
+        <main className="flex-1 w-full min-w-0 p-3 pb-24 sm:p-6 sm:pb-24 md:pb-6 overflow-y-auto print-full-width">
+          <div className="max-w-[1240px] w-full min-w-0 mx-auto space-y-4 sm:space-y-5 print-full-width">
             {dbError && (
               <div
                 role="alert"
@@ -934,6 +937,20 @@ export default function App() {
           />
         </>
       )}
+
+      <MobileBottomNav
+        activeView={activeView}
+        isAdmin={isAdmin}
+        isReadOnlyEmployee={isReadOnlyEmployee}
+        canViewEmployees={canViewEmployees}
+        hasSelectedEmployee={Boolean(selectedEmployee)}
+        isBusy={isSaving || isDbLoading}
+        onSelectView={setActiveView}
+        onAddEmployee={handleOpenCreateEmployee}
+        onOpenAdmins={() => setIsAdminModalOpen(true)}
+        onExportCard={() => setIsExportModalOpen(true)}
+        onPrintCard={() => setIsPrintModalOpen(true)}
+      />
 
       <OfflineIndicator isSyncing={isSyncingOffline} />
     </div>

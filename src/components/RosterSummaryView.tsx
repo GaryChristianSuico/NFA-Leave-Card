@@ -12,8 +12,8 @@ export function RosterSummaryView({
   onOpenEmployeeCard,
 }: RosterSummaryViewProps) {
   return (
-    <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-      <div className="px-6 py-4 border-b border-slate-200">
+    <section className="w-full min-w-0 bg-white border border-slate-200 rounded-lg overflow-hidden">
+      <div className="px-4 sm:px-6 py-4 border-b border-slate-200">
         <h1 className="text-lg font-bold text-slate-900">Employees</h1>
         <p className="text-xs text-slate-500 mt-0.5">
           Consolidated Vacation Leave and Sick Leave balances across all recorded employees.
@@ -21,11 +21,11 @@ export function RosterSummaryView({
       </div>
 
       {employees.length === 0 ? (
-        <div className="p-12 text-center">
+        <div className="p-8 sm:p-12 text-center">
           <p className="text-sm text-slate-600">No employees recorded yet.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="w-full min-w-0 overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
