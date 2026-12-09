@@ -113,6 +113,38 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidUserProfileSummary(data, profileId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'customPhotoURL',
+          'contactNumber',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'customPhotoURL',
+          'contactNumber',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isBoundedString(data.email, 3, 254) &&
+        data.email == data.email.lower() &&
+        emailKey(data.email) == profileId &&
+        isBoundedString(data.displayName, 1, 120) &&
+        isBoundedString(data.photoURL, 0, 500) &&
+        isSafeProfilePhotoUrl(data.customPhotoURL) &&
+        isBoundedString(data.contactNumber, 0, 30) &&
+        data.contactNumber.matches('^[0-9+()\\-\\s]*$') &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidAdminRecord(data, adminId) {
       return data.keys().hasAll(['email', 'displayName', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['email', 'displayName', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt']) &&
@@ -271,6 +303,36 @@ service cloud.firestore {
           allow delete: if isVerifiedOwner(userId) && isValidId(employeeId) && isValidId(entryId);
         }
       }
+    }
+
+    match /userProfiles/{profileId} {
+      allow get: if isValidId(profileId) && (
+        isAdmin() ||
+        (isVerifiedAuth() && profileId == emailKey(request.auth.token.email))
+      );
+      allow list: if false;
+      allow create: if isVerifiedAuth() &&
+        isValidId(profileId) &&
+        profileId == emailKey(request.auth.token.email) &&
+        isValidUserProfileSummary(incoming(), profileId) &&
+        incoming().email == request.auth.token.email.lower() &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedAuth() &&
+        isValidId(profileId) &&
+        profileId == emailKey(request.auth.token.email) &&
+        isValidUserProfileSummary(incoming(), profileId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().email == request.auth.token.email.lower() &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'customPhotoURL',
+          'contactNumber',
+          'updatedAt'
+        ]);
+      allow delete: if false;
     }
 
     match /admins/{adminId} {

@@ -60,6 +60,56 @@
       },
       "required": ["uid", "displayName", "email", "createdAt", "lastLoginAt"]
     },
+    "UserProfileDirectory": {
+      "title": "UserProfileDirectory",
+      "description": "Owner-managed profile photo and contact summary keyed by emailKey so admins can display linked employee avatars and contact info on leave cards.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercased verified email address matching the document key."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional profile avatar URL from Google Auth."
+        },
+        "customPhotoURL": {
+          "type": "string",
+          "maxLength": 70000,
+          "pattern": "^(|https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional user-uploaded square profile picture."
+        },
+        "contactNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^[0-9+()\\-\\s]*$",
+          "description": "Optional user contact phone number."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the synced profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "customPhotoURL", "contactNumber", "updatedAt"]
+    },
     "AdminRecord": {
       "title": "AdminRecord",
       "description": "Allowlisted administrator granted full read/write and admin-management permissions.",
@@ -330,6 +380,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Private user account profiles automatically created upon Google Sign-In."
+    },
+    "/userProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfileDirectory" },
+      "description": "Email-keyed profile photo and contact number summary written by the verified owner and readable by admins for leave card display."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

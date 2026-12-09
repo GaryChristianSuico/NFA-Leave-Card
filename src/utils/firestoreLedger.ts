@@ -33,6 +33,7 @@ import {
   buildLeaveEntryUpdateFields,
   buildPrimaryAdminConfigFields,
   buildUserAccountFields,
+  buildUserProfileDirectoryFields,
   buildUserProfileUpdateFields,
   emailToAdminDocId,
   isValidEmailAddress,
@@ -156,7 +157,91 @@ export async function syncUserAccountOnLogin(user: User): Promise<UserProfile> {
     OperationType.UPDATE,
     userPath,
   );
-  return mapStoredUserAccount(user, storedData);
+  const resolvedProfile = mapStoredUserAccount(user, storedData);
+  await syncUserProfileDirectoryEntry(resolvedProfile);
+  return resolvedProfile;
+}
+
+async function syncUserProfileDirectoryEntry(profile: UserProfile): Promise<void> {
+  const normalizedEmail = normalizeEmail(profile.email);
+  if (!isValidEmailAddress(normalizedEmail)) {
+    return;
+  }
+
+  const profileId = emailToAdminDocId(normalizedEmail);
+  const directoryPath = `userProfiles/${profileId}`;
+  const directoryRef = doc(db, 'userProfiles', profileId);
+  const fields = buildUserProfileDirectoryFields(profile);
+
+  let existingDir = null;
+  try {
+    existingDir = await getDoc(directoryRef);
+  } catch {
+    if (!isBrowserOffline()) {
+      return;
+    }
+  }
+
+  if (!existingDir || !existingDir.exists()) {
+    await executeFirestoreWrite(
+      setDoc(directoryRef, {
+        ...fields,
+        updatedAt: serverTimestamp(),
+      }),
+      OperationType.CREATE,
+      directoryPath,
+    );
+    return;
+  }
+
+  await executeFirestoreWrite(
+    updateDoc(directoryRef, {
+      displayName: fields.displayName,
+      photoURL: fields.photoURL,
+      customPhotoURL: fields.customPhotoURL,
+      contactNumber: fields.contactNumber,
+      updatedAt: serverTimestamp(),
+    }),
+    OperationType.UPDATE,
+    directoryPath,
+  );
+}
+
+export async function fetchLinkedUserProfileByEmail(
+  employeeEmail: string | undefined,
+): Promise<UserProfile | null> {
+  const normalizedEmail = normalizeEmail(employeeEmail);
+  if (!isValidEmailAddress(normalizedEmail)) {
+    return null;
+  }
+
+  const profileId = emailToAdminDocId(normalizedEmail);
+  const directoryPath = `userProfiles/${profileId}`;
+  try {
+    const snap = await getDoc(doc(db, 'userProfiles', profileId));
+    if (!snap.exists()) {
+      return null;
+    }
+    const data = snap.data() as Record<string, unknown>;
+    return mapStoredUserAccount(
+      {
+        uid: typeof data.uid === 'string' ? data.uid : profileId,
+        displayName: typeof data.displayName === 'string' ? data.displayName : normalizedEmail,
+        email: normalizedEmail,
+        photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+      },
+      data,
+    );
+  } catch (error) {
+    if (isBrowserOffline()) {
+      return null;
+    }
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    if (rawMessage.includes('Missing or insufficient permissions')) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, directoryPath);
+  }
 }
 
 export async function updateUserProfileInFirestore(
@@ -193,7 +278,9 @@ export async function updateUserProfileInFirestore(
       OperationType.CREATE,
       userPath,
     );
-    return mapStoredUserAccount(user, sanitized);
+    const createdProfile = mapStoredUserAccount(user, sanitized);
+    await syncUserProfileDirectoryEntry(createdProfile);
+    return createdProfile;
   }
 
   await executeFirestoreWrite(
@@ -206,10 +293,12 @@ export async function updateUserProfileInFirestore(
     userPath,
   );
 
-  return mapStoredUserAccount(user, {
+  const updatedProfile = mapStoredUserAccount(user, {
     ...(existingSnap.data() as Record<string, unknown>),
     ...sanitized,
   });
+  await syncUserProfileDirectoryEntry(updatedProfile);
+  return updatedProfile;
 }
 
 async function fetchActivePrimaryAdminEmail(): Promise<string> {

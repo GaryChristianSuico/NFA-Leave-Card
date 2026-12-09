@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { Download, Pencil, Printer, Trash2 } from 'lucide-react';
-import type { Employee, LeaveBalanceSummary } from '../types/leave';
+import { Download, Pencil, Printer, Trash2, UserRound } from 'lucide-react';
+import type { Employee, LeaveBalanceSummary, UserProfile } from '../types/leave';
 import { formatLeaveBalance } from '../utils/leaveCalculator';
+import { getSafeAvatarSrc } from '../utils/profileHelpers';
+import { EmployeeInfoModal, getEmployeeInitials } from './EmployeeInfoModal';
 import { NfaLogo } from './NfaLogo';
 
 interface LeaveCardHeaderProps {
   employee: Employee;
   summary: LeaveBalanceSummary;
+  linkedProfile?: UserProfile | null;
   readOnly?: boolean;
   onEditEmployee: () => void;
   onExportCard: () => void;
@@ -17,6 +20,7 @@ interface LeaveCardHeaderProps {
 export function LeaveCardHeader({
   employee,
   summary,
+  linkedProfile = null,
   readOnly = false,
   onEditEmployee,
   onExportCard,
@@ -24,6 +28,11 @@ export function LeaveCardHeader({
   onDeleteEmployee,
 }: LeaveCardHeaderProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
+
+  const avatarSrc = getSafeAvatarSrc(linkedProfile?.customPhotoURL, linkedProfile?.photoURL);
+  const initials = getEmployeeInitials(employee.name);
+  const contactHint = linkedProfile?.contactNumber?.trim() || 'Tap for info';
 
   return (
     <section className="w-full min-w-0 bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -41,12 +50,44 @@ export function LeaveCardHeader({
           </div>
         </div>
 
-        <div className="w-full sm:w-auto flex flex-wrap items-center justify-between sm:justify-end gap-3">
-          <div className="text-left sm:text-right sm:pr-2">
-            <span className="block text-[11px] font-medium text-slate-500">Card No.</span>
-            <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
-              {employee.cardNumber || '—'}
-            </span>
+        <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3">
+            <div className="text-left sm:text-right sm:pr-1">
+              <span className="block text-[11px] font-medium text-slate-500">Card No.</span>
+              <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
+                {employee.cardNumber || '—'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsInfoModalOpen(true)}
+              aria-label={`View profile information for ${employee.name}`}
+              title="Click or tap to view employee profile & contact info"
+              data-testid="employee-card-profile-face"
+              className="no-print group inline-flex items-center gap-2.5 min-h-[44px] p-1 pr-3 rounded-full bg-white border border-slate-200 hover:border-[#1E3A5F]/40 hover:bg-slate-50 shadow-xs transition-all cursor-pointer"
+            >
+              {avatarSrc ? (
+                <img
+                  src={avatarSrc}
+                  alt={employee.name}
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-[#1E3A5F]/10 text-[#1E3A5F] border border-[#1E3A5F]/20 flex items-center justify-center font-semibold text-sm shrink-0">
+                  {initials || <UserRound className="w-5 h-5" aria-hidden="true" />}
+                </div>
+              )}
+              <div className="text-left min-w-0">
+                <span className="block text-[11px] font-semibold text-slate-800 group-hover:text-[#1E3A5F] leading-tight">
+                  Profile
+                </span>
+                <span className="block text-[10px] text-slate-500 leading-tight mt-0.5 truncate max-w-[104px]">
+                  {contactHint}
+                </span>
+              </div>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 no-print">
@@ -182,6 +223,16 @@ export function LeaveCardHeader({
           </div>
         </div>
       </div>
+
+      <EmployeeInfoModal
+        isOpen={isInfoModalOpen}
+        employee={employee}
+        summary={summary}
+        linkedProfile={linkedProfile}
+        readOnly={readOnly}
+        onClose={() => setIsInfoModalOpen(false)}
+        onEditEmployee={onEditEmployee}
+      />
     </section>
   );
 }

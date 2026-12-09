@@ -145,6 +145,50 @@ function evaluateUserProfileUpdate(
   return 'PERMISSION_DENIED';
 }
 
+function evaluateUserProfileDirectoryRead(
+  auth: AuthContext | null,
+  op: 'get' | 'list',
+  adminsDb: Record<string, { email: string }>,
+  profileId?: string,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (op === 'list' || !profileId || !isValidId(profileId)) return 'PERMISSION_DENIED';
+  if (isAdmin(auth, adminsDb)) return 'ALLOW';
+  if (auth && auth.emailVerified && emailKey(auth.email) === profileId) {
+    return 'ALLOW';
+  }
+  return 'PERMISSION_DENIED';
+}
+
+function evaluateUserProfileDirectoryWrite(
+  auth: AuthContext | null,
+  profileId: string,
+  data: Record<string, unknown>,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!auth || !auth.emailVerified || !isValidId(profileId) || emailKey(auth.email) !== profileId) {
+    return 'PERMISSION_DENIED';
+  }
+  const required = ['uid', 'email', 'displayName', 'photoURL', 'customPhotoURL', 'contactNumber', 'updatedAt'];
+  const keys = Object.keys(data);
+  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+    return 'PERMISSION_DENIED';
+  }
+  if (
+    !isValidId(data.uid) ||
+    data.uid !== auth.uid ||
+    !isBoundedString(data.email, 3, 254) ||
+    data.email !== auth.email.toLowerCase() ||
+    !isBoundedString(data.displayName, 1, 120) ||
+    !isBoundedString(data.photoURL, 0, 500) ||
+    !isSafeProfilePhotoUrl(data.customPhotoURL) ||
+    !isBoundedString(data.contactNumber, 0, 30) ||
+    !CONTACT_REGEX.test(data.contactNumber) ||
+    data.updatedAt !== REQUEST_TIME
+  ) {
+    return 'PERMISSION_DENIED';
+  }
+  return 'ALLOW';
+}
+
 function evaluateAdminWrite(
   auth: AuthContext | null,
   op: 'create' | 'delete',
@@ -370,6 +414,7 @@ test('firestore.rules file contains all RBAC and Eight Pillars primitives', () =
   assert.match(RULES_TEXT, /isValidEmployeeCard/);
   assert.match(RULES_TEXT, /isValidLeaveEntryRecord/);
   assert.match(RULES_TEXT, /isSafeProfilePhotoUrl/);
+  assert.match(RULES_TEXT, /isValidUserProfileSummary/);
   assert.match(RULES_TEXT, /affectedKeys\(\)\.hasOnly/);
 });
 
@@ -753,4 +798,35 @@ test('Self-service profile edits: admins and read-only employees can update own 
     }),
     'PERMISSION_DENIED',
   );
+});
+
+test('/userProfiles directory allows owner sync and admin lookup while isolating other employees', () => {
+  const adminAuth: AuthContext = { uid: 'uid-admin', email: 'coadmin@gmail.com', emailVerified: true };
+  const juanAuth: AuthContext = { uid: 'uid-juan', email: 'juan@gmail.com', emailVerified: true };
+  const anaAuth: AuthContext = { uid: 'uid-ana', email: 'ana@gmail.com', emailVerified: true };
+  const adminsDb = {
+    [emailKey('coadmin@gmail.com')]: { email: 'coadmin@gmail.com' },
+  };
+  const juanKey = emailKey('juan@gmail.com');
+
+  // Reads: admin and Juan can get; Ana, unauth, and list queries are denied
+  assert.equal(evaluateUserProfileDirectoryRead(adminAuth, 'get', adminsDb, juanKey), 'ALLOW');
+  assert.equal(evaluateUserProfileDirectoryRead(juanAuth, 'get', adminsDb, juanKey), 'ALLOW');
+  assert.equal(evaluateUserProfileDirectoryRead(anaAuth, 'get', adminsDb, juanKey), 'PERMISSION_DENIED');
+  assert.equal(evaluateUserProfileDirectoryRead(null, 'get', adminsDb, juanKey), 'PERMISSION_DENIED');
+  assert.equal(evaluateUserProfileDirectoryRead(adminAuth, 'list', adminsDb), 'PERMISSION_DENIED');
+
+  // Writes: Juan can sync his own summary; Admin or Ana cannot overwrite Juan's directory entry
+  const validSummary = {
+    uid: 'uid-juan',
+    email: 'juan@gmail.com',
+    displayName: 'Juan Dela Cruz',
+    photoURL: '',
+    customPhotoURL: 'data:image/jpeg;base64,AAAA',
+    contactNumber: '+63 917 555 1234',
+    updatedAt: REQUEST_TIME,
+  };
+  assert.equal(evaluateUserProfileDirectoryWrite(juanAuth, juanKey, validSummary), 'ALLOW');
+  assert.equal(evaluateUserProfileDirectoryWrite(adminAuth, juanKey, validSummary), 'PERMISSION_DENIED');
+  assert.equal(evaluateUserProfileDirectoryWrite(anaAuth, juanKey, validSummary), 'PERMISSION_DENIED');
 });

@@ -215,6 +215,27 @@ export function mapStoredUserAccount(
   };
 }
 
+export function buildUserProfileDirectoryFields(profile: UserProfile) {
+  const email = normalizeEmail(profile.email);
+  const displayName =
+    clampBoundedString(profile.displayName, BLUEPRINT_LIMITS.user.displayNameMax) ||
+    (email.includes('@') ? email.split('@')[0] : 'NFA User');
+  const photoURL = clampBoundedString(profile.photoURL, BLUEPRINT_LIMITS.user.photoURLMax);
+  const { customPhotoURL, contactNumber } = buildUserProfileUpdateFields({
+    customPhotoURL: profile.customPhotoURL,
+    contactNumber: profile.contactNumber,
+  });
+
+  return {
+    uid: sanitizeFirestoreId(profile.uid, 'user'),
+    email: email.length >= 3 ? email : 'user@example.com',
+    displayName,
+    photoURL,
+    customPhotoURL,
+    contactNumber,
+  };
+}
+
 export function buildAdminCreateFields(input: {
   email: string;
   displayName?: string | null;

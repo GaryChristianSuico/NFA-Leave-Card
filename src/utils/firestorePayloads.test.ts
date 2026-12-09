@@ -10,6 +10,7 @@ import {
   buildLeaveEntryUpdateFields,
   buildPrimaryAdminConfigFields,
   buildUserAccountFields,
+  buildUserProfileDirectoryFields,
   buildUserProfileUpdateFields,
   emailToAdminDocId,
   isPrimaryAdminEmail,
@@ -224,6 +225,13 @@ test('buildUserProfileUpdateFields and mapStoredUserAccount sanitize customPhoto
   assert.equal(mapped.customPhotoURL, 'data:image/png;base64,iVBORw0KGgo=');
   assert.equal(mapped.contactNumber, '+63 917 555 1234');
   assert.equal(mapped.photoURL, 'https://lh3.googleusercontent.com/a/photo');
+
+  const dirFields = buildUserProfileDirectoryFields(mapped);
+  assert.equal(dirFields.uid, 'u1');
+  assert.equal(dirFields.email, 'maria@nfa.gov.ph');
+  assert.equal(dirFields.displayName, 'Maria');
+  assert.equal(dirFields.customPhotoURL, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(dirFields.contactNumber, '+63 917 555 1234');
 });
 
 test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeEmail, and protects createdByUid', () => {

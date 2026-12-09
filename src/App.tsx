@@ -45,6 +45,7 @@ import {
   createEmployeeInFirestore,
   deleteEmployeeWithEntriesInFirestore,
   deleteEntryInFirestore,
+  fetchLinkedUserProfileByEmail,
   loadSessionAccessAndEmployees,
   removeAdminInFirestore,
   restoreSampleEmployeesInFirestore,
@@ -54,6 +55,7 @@ import {
   updateEntryInFirestore,
   updateUserProfileInFirestore,
 } from './utils/firestoreLedger';
+import { normalizeEmail } from './utils/firestorePayloads';
 import { getSafeAvatarSrc } from './utils/profileHelpers';
 import {
   computeLeaveLedger,
@@ -93,6 +95,7 @@ export default function App() {
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [linkedProfilesByEmail, setLinkedProfilesByEmail] = useState<Record<string, UserProfile | null>>({});
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() =>
     loadSelectedEmployeeId(),
   );
@@ -129,6 +132,7 @@ export default function App() {
         setUserProfile(null);
         setEmployees([]);
         setAdmins([]);
+        setLinkedProfilesByEmail({});
         setDbError(null);
         setVerificationStatus(null);
         setActiveView('card');
@@ -143,6 +147,13 @@ export default function App() {
     try {
       const loadedProfile = await syncUserAccountOnLogin(signedInUser);
       setUserProfile(loadedProfile);
+      const normalizedSelfEmail = normalizeEmail(loadedProfile.email);
+      if (normalizedSelfEmail) {
+        setLinkedProfilesByEmail((prev) => ({
+          ...prev,
+          [normalizedSelfEmail]: loadedProfile,
+        }));
+      }
       const session = await loadSessionAccessAndEmployees(signedInUser);
       setUserRole(session.role);
       setEmployees(session.employees);
@@ -355,6 +366,37 @@ export default function App() {
     () => employees.find((emp) => emp.id === selectedEmployeeId) ?? null,
     [employees, selectedEmployeeId],
   );
+
+  const selectedEmployeeEmail = normalizeEmail(selectedEmployee?.employeeEmail);
+
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified || !selectedEmployeeEmail) {
+      return;
+    }
+    let cancelled = false;
+    void fetchLinkedUserProfileByEmail(selectedEmployeeEmail)
+      .then((profile) => {
+        if (!cancelled) {
+          setLinkedProfilesByEmail((prev) => ({
+            ...prev,
+            [selectedEmployeeEmail]: profile,
+          }));
+        }
+      })
+      .catch(() => {
+        // Ignore transient offline/permission lookup errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, isEmailVerified, selectedEmployeeEmail, isOnline]);
+
+  const selectedEmployeeLinkedProfile = selectedEmployeeEmail
+    ? (linkedProfilesByEmail[selectedEmployeeEmail] ??
+      (userProfile && normalizeEmail(userProfile.email) === selectedEmployeeEmail
+        ? userProfile
+        : null))
+    : null;
 
   const computedRows = useMemo(() => {
     if (!selectedEmployee) return [];
@@ -613,6 +655,13 @@ export default function App() {
     try {
       const updated = await updateUserProfileInFirestore(user, data);
       setUserProfile(updated);
+      const normalizedSelfEmail = normalizeEmail(updated.email);
+      if (normalizedSelfEmail) {
+        setLinkedProfilesByEmail((prev) => ({
+          ...prev,
+          [normalizedSelfEmail]: updated,
+        }));
+      }
     } catch (error) {
       const message = parseReadableError(error, 'Failed to update profile settings.');
       if (message.includes('Missing or insufficient permissions')) {
@@ -876,6 +925,7 @@ export default function App() {
                 <LeaveCardHeader
                   employee={selectedEmployee}
                   summary={balanceSummary}
+                  linkedProfile={selectedEmployeeLinkedProfile}
                   readOnly={!isAdmin}
                   onEditEmployee={handleOpenEditEmployee}
                   onExportCard={() => setIsExportModalOpen(true)}
