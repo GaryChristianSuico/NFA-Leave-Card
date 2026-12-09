@@ -5,10 +5,34 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+export function detectMobileOrTabletDevice(userAgent: string, maxTouchPoints = 0, viewportWidth = 1440): boolean {
+  if (viewportWidth < 1024) {
+    return true;
+  }
+  const ua = userAgent.toLowerCase();
+  if (/android|iphone|ipad|ipod|tablet|mobile|silk|kindle|playbook/i.test(ua)) {
+    return true;
+  }
+  // iPadOS Safari reports Macintosh with touch points
+  if (maxTouchPoints > 1 && /macintosh/i.test(ua)) {
+    return true;
+  }
+  return false;
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isMobileOrTablet, setIsMobileOrTablet] = useState(() =>
+    typeof window !== 'undefined'
+      ? detectMobileOrTabletDevice(
+          window.navigator.userAgent,
+          window.navigator.maxTouchPoints ?? 0,
+          window.innerWidth,
+        )
+      : false,
+  );
 
   useEffect(() => {
     const isStandalone =
@@ -20,6 +44,18 @@ export function usePWAInstall() {
     const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
     setIsIOS(isIOSDevice);
 
+    const updateViewportDevice = () => {
+      setIsMobileOrTablet(
+        detectMobileOrTabletDevice(
+          window.navigator.userAgent,
+          window.navigator.maxTouchPoints ?? 0,
+          window.innerWidth,
+        ),
+      );
+    };
+
+    updateViewportDevice();
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
@@ -30,10 +66,12 @@ export function usePWAInstall() {
       setDeferredPrompt(null);
     };
 
+    window.addEventListener('resize', updateViewportDevice);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      window.removeEventListener('resize', updateViewportDevice);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
@@ -55,6 +93,7 @@ export function usePWAInstall() {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    isMobileOrTablet,
     install,
   };
 }

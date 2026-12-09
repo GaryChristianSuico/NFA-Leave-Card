@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { CheckCircle2, Download, Smartphone, X } from 'lucide-react';
+import { CheckCircle2, Download, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export function PWAInstallButton() {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isMobileOrTablet, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  if (isInstalled) {
+  if (isInstalled || isMobileOrTablet) {
     return null;
   }
 
@@ -32,14 +32,10 @@ export function PWAInstallButton() {
         aria-label="Install NFA Leave Card app for offline access"
         title="Install app for offline access"
         data-testid="pwa-install-button"
-        className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A5F] bg-[#1E3A5F]/[0.07] border border-[#1E3A5F]/25 rounded-md hover:bg-[#1E3A5F]/15 hover:border-[#1E3A5F]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="no-print hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A5F] bg-[#1E3A5F]/[0.07] border border-[#1E3A5F]/25 rounded-md hover:bg-[#1E3A5F]/15 hover:border-[#1E3A5F]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
-        {isIOS ? (
-          <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-        ) : (
-          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-        )}
-        <span className="hidden sm:inline">Install App</span>
+        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+        <span>Install App</span>
       </button>
 
       {showGuide && (
@@ -73,31 +69,28 @@ export function PWAInstallButton() {
               </div>
             )}
 
-            {isIOS ? (
-              <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>
-                  Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
-                </li>
-                <li>
-                  Scroll down and tap <strong>Add to Home Screen</strong>.
-                </li>
-                <li>
-                  Open <strong>NFA Leave</strong> from your Home Screen anytime, even offline.
-                </li>
-              </ol>
-            ) : (
-              <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>
-                  Open the site in its own full browser tab (Chrome, Edge, or mobile browser).
-                </li>
-                <li>
-                  Click the <strong>Install icon</strong> on the right side of your browser&apos;s address bar, or open the browser menu (<strong>⋮</strong>) → <strong>Cast, save, and share</strong> → <strong>Install page as app...</strong> (or <strong>Add to Home screen</strong> on mobile).
-                </li>
-                <li>
-                  Sign in once while online so your employee leave cards are cached locally for offline access.
-                </li>
-              </ol>
-            )}
+            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+              <div>
+                <p className="font-semibold text-slate-800 mb-1">On Desktop Web (Chrome / Edge):</p>
+                <p>
+                  Click the <strong>Install icon</strong> in the right side of the address bar, or open menu (<strong>⋮</strong>) → <strong>Cast, save, and share</strong> → <strong>Install page as app...</strong>.
+                </p>
+              </div>
+              <div>
+                <p className="font-semibold text-slate-800 mb-1">On Mobile / Tablet:</p>
+                <ul className="list-disc list-inside space-y-1">
+                  <li>
+                    <strong>Android (Chrome):</strong> Open the browser menu (<strong>⋮</strong>) → <strong>Add to Home screen</strong> / <strong>Install app</strong>.
+                  </li>
+                  <li>
+                    <strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+                  </li>
+                </ul>
+              </div>
+              <p className="text-slate-500">
+                Sign in once while online so employee leave cards are cached locally for offline access.
+              </p>
+            </div>
 
             <div className="flex items-center gap-2 p-2.5 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-600">
               <CheckCircle2
