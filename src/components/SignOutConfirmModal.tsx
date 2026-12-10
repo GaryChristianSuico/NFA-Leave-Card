@@ -43,20 +43,15 @@ export function SignOutConfirmModal({
         }
       }}
     >
-      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
-        <div className="relative px-5 pt-5 pb-4 border-b border-slate-100 flex items-start gap-3.5">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+        <div className="relative px-5 pt-5 pb-4 border-b border-slate-100 flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-full bg-red-50 border border-red-100 text-red-600 flex items-center justify-center shrink-0">
             <LogOut className="w-5 h-5" aria-hidden="true" />
           </div>
-          <div className="min-w-0 pr-7">
+          <div className="min-w-0 pr-8">
             <h2 id="signout-confirm-title" className="text-base font-semibold text-slate-900 leading-snug">
               Are you sure you want to log out?
             </h2>
-            {userEmail && (
-              <p className="text-xs text-slate-500 mt-1 truncate">
-                Signed in as <span className="font-medium text-slate-700">{userEmail}</span>
-              </p>
-            )}
           </div>
           <button
             type="button"
@@ -69,8 +64,14 @@ export function SignOutConfirmModal({
           </button>
         </div>
 
-        <div className="px-5 py-3.5">
-          <p className="text-xs text-slate-600 leading-relaxed">
+        <div className="px-5 py-4 space-y-2">
+          {userEmail && (
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Signed in as{' '}
+              <span className="font-semibold text-slate-800 break-all">{userEmail}</span>
+            </p>
+          )}
+          <p className="text-xs text-slate-500 leading-relaxed">
             You will need to sign in again to view or manage leave cards.
           </p>
         </div>
