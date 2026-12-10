@@ -173,6 +173,10 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidEmployeeSection(val) {
+      return val is string && val in ['', 'AGS', 'BSM', 'FIN', 'FM', 'OBM', 'QA'];
+    }
+
     function isValidEmployeeCard(data) {
       return data.keys().hasAll([
           'cardNumber',
@@ -199,6 +203,7 @@ service cloud.firestore {
           'civilStatus',
           'entranceToDuty',
           'directorateOffice',
+          'section',
           'initialVlBalance',
           'initialSlBalance',
           'createdByUid',
@@ -216,6 +221,7 @@ service cloud.firestore {
         isBoundedString(data.civilStatus, 0, 60) &&
         isBoundedString(data.entranceToDuty, 0, 80) &&
         isBoundedString(data.directorateOffice, 0, 120) &&
+        (!('section' in data) || isValidEmployeeSection(data.section)) &&
         isNonNegativeNumber(data.initialVlBalance) &&
         isNonNegativeNumber(data.initialSlBalance) &&
         isValidId(data.createdByUid) &&
@@ -282,10 +288,10 @@ service cloud.firestore {
           // Action: Sync Firebase Auth profile on login
           (incoming().lastLoginAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'lastLoginAt'])) ||
-          // Action: Self-service profile picture and contact number edit
+          // Action: Self-service display name, profile picture, and contact number edit
           (incoming().lastLoginAt == existing().lastLoginAt &&
             incoming().updatedAt == request.time &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['customPhotoURL', 'contactNumber', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'customPhotoURL', 'contactNumber', 'updatedAt']))
         );
       allow delete: if false;
 
@@ -407,6 +413,7 @@ service cloud.firestore {
           'civilStatus',
           'entranceToDuty',
           'directorateOffice',
+          'section',
           'initialVlBalance',
           'initialSlBalance',
           'updatedByUid',

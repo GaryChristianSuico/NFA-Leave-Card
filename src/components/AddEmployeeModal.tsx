@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import type { Employee, EmployeeFormInput } from '../types/leave';
+import type { Employee, EmployeeFormInput, EmployeeSectionCode } from '../types/leave';
 import { parseLeaveInput, validateEmployeeForm } from '../utils/leaveCalculator';
+import { NFA_SECTIONS, normalizeSectionCode } from '../utils/sections';
 
 interface AddEmployeeModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ interface AddEmployeeModalProps {
     civilStatus: string;
     entranceToDuty: string;
     directorateOffice: string;
+    section: EmployeeSectionCode;
     initialVlBalance: number;
     initialSlBalance: number;
   }) => void;
@@ -36,6 +38,7 @@ function getInitialFormState(
       civilStatus: editingEmployee.civilStatus,
       entranceToDuty: editingEmployee.entranceToDuty,
       directorateOffice: editingEmployee.directorateOffice,
+      section: normalizeSectionCode(editingEmployee.section, editingEmployee.directorateOffice),
       initialVlBalance: String(editingEmployee.initialVlBalance),
       initialSlBalance: String(editingEmployee.initialSlBalance),
     };
@@ -49,6 +52,7 @@ function getInitialFormState(
     civilStatus: 'Single',
     entranceToDuty: '',
     directorateOffice: '',
+    section: '',
     initialVlBalance: '0',
     initialSlBalance: '0',
   };
@@ -92,6 +96,7 @@ export function AddEmployeeModal({
       return;
     }
 
+    const normalizedOffice = form.directorateOffice.trim().toUpperCase();
     onSave({
       cardNumber: form.cardNumber.trim() || nextCardNumber,
       name: form.name.trim().toUpperCase(),
@@ -100,7 +105,8 @@ export function AddEmployeeModal({
       employmentStatus: form.employmentStatus.trim(),
       civilStatus: form.civilStatus.trim(),
       entranceToDuty: form.entranceToDuty.trim(),
-      directorateOffice: form.directorateOffice.trim().toUpperCase(),
+      directorateOffice: normalizedOffice,
+      section: normalizeSectionCode(form.section, normalizedOffice),
       initialVlBalance: parseLeaveInput(form.initialVlBalance),
       initialSlBalance: parseLeaveInput(form.initialSlBalance),
     });
@@ -262,7 +268,7 @@ export function AddEmployeeModal({
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label htmlFor="emp-office" className="block text-xs font-medium text-slate-700 mb-1">
                 Directorate / Office
               </label>
@@ -271,9 +277,33 @@ export function AddEmployeeModal({
                 type="text"
                 value={form.directorateOffice}
                 onChange={(e) => setForm((prev) => ({ ...prev, directorateOffice: e.target.value }))}
-                placeholder="DDN / HRMD"
+                placeholder="DDN"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
               />
+            </div>
+
+            <div>
+              <label htmlFor="emp-section" className="block text-xs font-medium text-slate-700 mb-1">
+                Branch Section
+              </label>
+              <select
+                id="emp-section"
+                value={form.section ?? ''}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    section: normalizeSectionCode(e.target.value),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+              >
+                <option value="">Unassigned</option>
+                {NFA_SECTIONS.map((sec) => (
+                  <option key={sec.code} value={sec.code}>
+                    {sec.code} — {sec.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

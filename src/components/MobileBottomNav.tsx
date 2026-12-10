@@ -1,20 +1,22 @@
 import {
   Download,
   FileText,
+  LayoutDashboard,
   Printer,
   ShieldCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
+import type { ActiveView } from '../types/leave';
 
 interface MobileBottomNavProps {
-  activeView: 'card' | 'employees';
+  activeView: ActiveView;
   isAdmin: boolean;
   isReadOnlyEmployee: boolean;
   canViewEmployees: boolean;
   hasSelectedEmployee: boolean;
   isBusy: boolean;
-  onSelectView: (view: 'card' | 'employees') => void;
+  onSelectView: (view: ActiveView) => void;
   onAddEmployee: () => void;
   onOpenAdmins: () => void;
   onExportCard: () => void;
@@ -42,7 +44,7 @@ export function MobileBottomNav({
     1 + (canViewEmployees ? 1 : 0) + (hasSelectedEmployee ? 2 : 0);
 
   const gridColsClass = isAdmin
-    ? 'grid-cols-4'
+    ? 'grid-cols-5'
     : readOnlyItemCount === 4
       ? 'grid-cols-4'
       : readOnlyItemCount === 3
@@ -58,11 +60,33 @@ export function MobileBottomNav({
       className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_18px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
     >
       <div className={`grid ${gridColsClass} h-14 max-w-lg mx-auto`}>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => onSelectView('dashboard')}
+            aria-current={activeView === 'dashboard' ? 'page' : undefined}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[10px] sm:text-[11px] leading-none transition-colors cursor-pointer ${
+              activeView === 'dashboard'
+                ? 'text-[#1E3A5F] font-semibold bg-[#1E3A5F]/[0.05]'
+                : 'text-slate-500 font-medium hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            {activeView === 'dashboard' && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#1E3A5F]"
+              />
+            )}
+            <LayoutDashboard className="w-[18px] h-[18px]" aria-hidden="true" />
+            <span className="truncate max-w-full">Dashboard</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onSelectView('card')}
           aria-current={activeView === 'card' ? 'page' : undefined}
-          className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[11px] leading-none transition-colors cursor-pointer ${
+          className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[10px] sm:text-[11px] leading-none transition-colors cursor-pointer ${
             activeView === 'card'
               ? 'text-[#1E3A5F] font-semibold bg-[#1E3A5F]/[0.05]'
               : 'text-slate-500 font-medium hover:text-slate-900 hover:bg-slate-50'
@@ -71,7 +95,7 @@ export function MobileBottomNav({
           {activeView === 'card' && (
             <span
               aria-hidden="true"
-              className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#1E3A5F]"
+              className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#1E3A5F]"
             />
           )}
           <FileText className="w-[18px] h-[18px]" aria-hidden="true" />
@@ -85,7 +109,7 @@ export function MobileBottomNav({
             type="button"
             onClick={() => onSelectView('employees')}
             aria-current={activeView === 'employees' ? 'page' : undefined}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[11px] leading-none transition-colors cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[10px] sm:text-[11px] leading-none transition-colors cursor-pointer ${
               activeView === 'employees'
                 ? 'text-[#1E3A5F] font-semibold bg-[#1E3A5F]/[0.05]'
                 : 'text-slate-500 font-medium hover:text-slate-900 hover:bg-slate-50'
@@ -94,7 +118,7 @@ export function MobileBottomNav({
             {activeView === 'employees' && (
               <span
                 aria-hidden="true"
-                className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#1E3A5F]"
+                className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#1E3A5F]"
               />
             )}
             <Users className="w-[18px] h-[18px]" aria-hidden="true" />

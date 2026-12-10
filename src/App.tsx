@@ -11,9 +11,11 @@ import {
   type User,
 } from 'firebase/auth';
 import { waitForPendingWrites } from 'firebase/firestore';
-import { Eye, LogOut, ShieldCheck, UserPlus } from 'lucide-react';
+import { Eye, LogOut, Settings, ShieldCheck, UserPlus } from 'lucide-react';
 import { AddEmployeeModal } from './components/AddEmployeeModal';
 import { AdminAccessModal } from './components/AdminAccessModal';
+import { AdminDashboard } from './components/AdminDashboard';
+import { AdminSettingsModal } from './components/AdminSettingsModal';
 import { EmailVerificationGate } from './components/EmailVerificationGate';
 import { ExportLeaveCardModal } from './components/ExportLeaveCardModal';
 import { GoogleSignInGate } from './components/GoogleSignInGate';
@@ -31,8 +33,10 @@ import { SignOutConfirmModal } from './components/SignOutConfirmModal';
 import { UnauthorizedAccessView } from './components/UnauthorizedAccessView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type {
+  ActiveView,
   AdminRecord,
   Employee,
+  EmployeeSectionCode,
   LeaveEntry,
   UserAccessRole,
   UserProfile,
@@ -46,6 +50,7 @@ import {
   deleteEmployeeWithEntriesInFirestore,
   deleteEntryInFirestore,
   fetchLinkedUserProfileByEmail,
+  fetchProfilesForEmails,
   loadSessionAccessAndEmployees,
   removeAdminInFirestore,
   restoreSampleEmployeesInFirestore,
@@ -63,8 +68,6 @@ import {
   summarizeLeaveBalances,
 } from './utils/leaveCalculator';
 import { loadSelectedEmployeeId, saveSelectedEmployeeId } from './utils/storage';
-
-type ActiveView = 'card' | 'employees';
 
 function parseReadableError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -107,11 +110,15 @@ export default function App() {
 
   const isOnline = useOnlineStatus();
   const wasOfflineRef = useRef(!isOnline);
+  const hasAutoRoutedDashboardRef = useRef(false);
 
   const [activeView, setActiveView] = useState<ActiveView>('card');
   const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isAdminSettingsModalOpen, setIsAdminSettingsModalOpen] = useState(false);
+  const [weatherRefreshSignal, setWeatherRefreshSignal] = useState(0);
+  const [isMapsQuotaExceeded, setIsMapsQuotaExceeded] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
@@ -121,6 +128,14 @@ export default function App() {
   if (fatalError) {
     throw fatalError;
   }
+
+  useEffect(() => {
+    const handleQuotaExceeded = () => {
+      setIsMapsQuotaExceeded(true);
+    };
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
@@ -139,6 +154,8 @@ export default function App() {
         setVerificationStatus(null);
         setIsSignOutModalOpen(false);
         setIsSigningOut(false);
+        setIsAdminSettingsModalOpen(false);
+        hasAutoRoutedDashboardRef.current = false;
         setActiveView('card');
       }
     });
@@ -162,7 +179,29 @@ export default function App() {
       setUserRole(session.role);
       setEmployees(session.employees);
       setAdmins(session.admins);
-      if (session.role !== 'admin') {
+      if (session.role === 'admin') {
+        if (!hasAutoRoutedDashboardRef.current) {
+          hasAutoRoutedDashboardRef.current = true;
+          setActiveView('dashboard');
+        }
+        const profileEmails = [
+          ...session.admins.map((a) => a.email),
+          ...session.employees.map((e) => e.employeeEmail || ''),
+        ].filter(Boolean);
+        if (profileEmails.length > 0) {
+          void fetchProfilesForEmails(profileEmails)
+            .then((profilesMap) => {
+              setLinkedProfilesByEmail((prev) => ({
+                ...prev,
+                ...profilesMap,
+              }));
+            })
+            .catch(() => {
+              // Ignore transient profile directory lookup failures
+            });
+        }
+      } else {
+        hasAutoRoutedDashboardRef.current = false;
         setActiveView('card');
       }
       setSelectedEmployeeId((prevId) => {
@@ -364,6 +403,7 @@ export default function App() {
       setIsEmployeeModalOpen(false);
       setIsAdminModalOpen(false);
       setIsProfileModalOpen(false);
+      setIsAdminSettingsModalOpen(false);
       setVerificationError(null);
       setVerificationStatus(null);
       await signOut(auth);
@@ -477,6 +517,7 @@ export default function App() {
     civilStatus: string;
     entranceToDuty: string;
     directorateOffice: string;
+    section: EmployeeSectionCode;
     initialVlBalance: number;
     initialSlBalance: number;
   }) => {
@@ -687,6 +728,41 @@ export default function App() {
     }
   };
 
+  const handleSaveAdminSettings = async (data: {
+    displayName: string;
+    customPhotoURL: string;
+    contactNumber: string;
+  }) => {
+    if (!user) return;
+    setIsSaving(true);
+    try {
+      const updated = await updateUserProfileInFirestore(user, data);
+      setUserProfile(updated);
+      const normalizedSelfEmail = normalizeEmail(updated.email);
+      if (normalizedSelfEmail) {
+        setLinkedProfilesByEmail((prev) => ({
+          ...prev,
+          [normalizedSelfEmail]: updated,
+        }));
+        setAdmins((prev) =>
+          prev.map((admin) =>
+            normalizeEmail(admin.email) === normalizedSelfEmail && updated.displayName
+              ? { ...admin, displayName: updated.displayName }
+              : admin,
+          ),
+        );
+      }
+    } catch (error) {
+      const message = parseReadableError(error, 'Failed to update admin settings.');
+      if (message.includes('Missing or insufficient permissions')) {
+        setFatalError(error instanceof Error ? error : new Error(message));
+      }
+      throw new Error(message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const defaultEntryYear = useMemo(() => {
     if (selectedEmployee && selectedEmployee.entries.length > 0) {
       return selectedEmployee.entries[selectedEmployee.entries.length - 1].year;
@@ -772,8 +848,30 @@ export default function App() {
   };
   const headerAvatarSrc = getSafeAvatarSrc(resolvedProfile.customPhotoURL, user.photoURL);
 
+  const mapsQuotaBanner = isMapsQuotaExceeded ? (
+    <div
+      role="alert"
+      data-testid="gmp-quota-banner"
+      className="no-print bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+    >
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>{' '}
+        for instructions to update your account.
+      </span>
+    </div>
+  ) : null;
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F4F6F9] text-slate-900">
+      {mapsQuotaBanner}
       {/* Top Bar: compact sticky header on mobile, strict 3-zone contract on desktop */}
       <header className="no-print sticky top-0 z-30 h-12 px-3 sm:px-6 bg-white/95 backdrop-blur-md border-b border-slate-200 flex items-center justify-between gap-2 md:static md:h-14 md:gap-6 md:bg-white shrink-0">
         {/* Zone 1: Brand wordmark */}
@@ -782,7 +880,7 @@ export default function App() {
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveView('card');
+              setActiveView(isAdmin ? 'dashboard' : 'card');
             }}
             className="inline-flex items-center gap-2 min-w-0 text-sm sm:text-base font-bold tracking-tight text-[#1E3A5F] hover:text-[#294973] transition-colors"
           >
@@ -796,6 +894,19 @@ export default function App() {
           aria-label="Primary"
           className="hidden md:flex items-center gap-4 text-sm font-medium shrink-0"
         >
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveView('dashboard')}
+              className={`px-2 py-1.5 rounded-t-md border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeView === 'dashboard'
+                  ? 'border-[#1E3A5F] text-slate-900 hover:bg-slate-100/70'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100/80 hover:border-slate-300'
+              }`}
+            >
+              Dashboard
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveView('card')}
@@ -828,6 +939,18 @@ export default function App() {
             <div className="hidden md:flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setIsAdminSettingsModalOpen(true)}
+                disabled={isDbLoading}
+                aria-label="Admin Settings"
+                title="Admin Settings"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#1E3A5F]" aria-hidden="true" />
+                <span className="hidden lg:inline">Settings</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsAdminModalOpen(true)}
                 disabled={isDbLoading}
                 aria-label="Manage Admins"
@@ -837,7 +960,7 @@ export default function App() {
                 <span>Admins</span>
               </button>
 
-              {activeView === 'card' && (
+              {(activeView === 'card' || activeView === 'dashboard') && (
                 <button
                   type="button"
                   onClick={handleOpenCreateEmployee}
@@ -863,9 +986,15 @@ export default function App() {
           <div className="flex items-center gap-1.5 md:pl-2 md:border-l md:border-slate-200">
             <button
               type="button"
-              onClick={() => setIsProfileModalOpen(true)}
-              aria-label="Edit profile"
-              title="Edit profile picture and contact number"
+              onClick={() =>
+                isAdmin ? setIsAdminSettingsModalOpen(true) : setIsProfileModalOpen(true)
+              }
+              aria-label={isAdmin ? 'Open admin settings and profile' : 'Edit profile'}
+              title={
+                isAdmin
+                  ? 'Edit profile picture, contact number, and credentials'
+                  : 'Edit profile picture and contact number'
+              }
               data-testid="profile-button"
               className="inline-flex items-center gap-2 min-h-[36px] px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
             >
@@ -944,6 +1073,28 @@ export default function App() {
                   Loading leave ledger from Firebase...
                 </p>
               </section>
+            ) : isAdmin && activeView === 'dashboard' ? (
+              <AdminDashboard
+                currentUserEmail={user.email ?? ''}
+                currentProfile={resolvedProfile}
+                employees={employees}
+                admins={admins}
+                profilesByEmail={linkedProfilesByEmail}
+                isOnline={isOnline}
+                isBusy={isSaving || isDbLoading}
+                weatherRefreshSignal={weatherRefreshSignal}
+                onOpenEmployeeCard={(id) => {
+                  setSelectedEmployeeId(id);
+                  setActiveView('card');
+                }}
+                onEditEmployee={(emp) => {
+                  setEditingEmployee(emp);
+                  setIsEmployeeModalOpen(true);
+                }}
+                onAddEmployee={handleOpenCreateEmployee}
+                onOpenAdminAccess={() => setIsAdminModalOpen(true)}
+                onOpenAdminSettings={() => setIsAdminSettingsModalOpen(true)}
+              />
             ) : activeView === 'employees' ? (
               <RosterSummaryView
                 employees={employees}
@@ -1051,6 +1202,18 @@ export default function App() {
             onMakePrimaryAdmin={handleMakePrimaryAdmin}
             onRemoveAdmin={handleRemoveAdmin}
           />
+
+          <AdminSettingsModal
+            isOpen={isAdminSettingsModalOpen}
+            user={user}
+            profile={resolvedProfile}
+            admins={admins}
+            isSaving={isSaving}
+            onClose={() => setIsAdminSettingsModalOpen(false)}
+            onSaveProfile={handleSaveAdminSettings}
+            onOpenManageAdmins={() => setIsAdminModalOpen(true)}
+            onWeatherPreferenceChanged={() => setWeatherRefreshSignal((n) => n + 1)}
+          />
         </>
       )}
 
@@ -1072,14 +1235,16 @@ export default function App() {
         </>
       )}
 
-      <ProfileModal
-        isOpen={isProfileModalOpen}
-        profile={resolvedProfile}
-        role={userRole}
-        isSaving={isSaving}
-        onClose={() => setIsProfileModalOpen(false)}
-        onSave={handleSaveUserProfile}
-      />
+      {!isAdmin && (
+        <ProfileModal
+          isOpen={isProfileModalOpen}
+          profile={resolvedProfile}
+          role={userRole}
+          isSaving={isSaving}
+          onClose={() => setIsProfileModalOpen(false)}
+          onSave={handleSaveUserProfile}
+        />
+      )}
 
       <SignOutConfirmModal
         isOpen={isSignOutModalOpen}

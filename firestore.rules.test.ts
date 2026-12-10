@@ -133,7 +133,12 @@ function evaluateUserProfileUpdate(
     }
   }
 
-  const allowedProfileChangeKeys = new Set(['customPhotoURL', 'contactNumber', 'updatedAt']);
+  const allowedProfileChangeKeys = new Set([
+    'displayName',
+    'customPhotoURL',
+    'contactNumber',
+    'updatedAt',
+  ]);
   if (
     nextDoc.lastLoginAt === existingDoc.lastLoginAt &&
     nextDoc.updatedAt === REQUEST_TIME &&
@@ -315,8 +320,10 @@ function evaluateEmployeeWrite(
     'createdAt',
     'updatedAt',
   ];
+  const allowed = [...required, 'section'];
+  const validSections = new Set(['', 'AGS', 'BSM', 'FIN', 'FM', 'OBM', 'QA']);
   const keys = Object.keys(data);
-  if (!required.every((k) => k in data) || !keys.every((k) => required.includes(k))) {
+  if (!required.every((k) => k in data) || !keys.every((k) => allowed.includes(k))) {
     return 'PERMISSION_DENIED';
   }
   if (
@@ -330,6 +337,7 @@ function evaluateEmployeeWrite(
     !isBoundedString(data.civilStatus, 0, 60) ||
     !isBoundedString(data.entranceToDuty, 0, 80) ||
     !isBoundedString(data.directorateOffice, 0, 120) ||
+    ('section' in data && (typeof data.section !== 'string' || !validSections.has(data.section))) ||
     !isNonNegativeNumber(data.initialVlBalance) ||
     !isNonNegativeNumber(data.initialSlBalance) ||
     !isValidId(data.createdByUid) ||
@@ -411,6 +419,7 @@ test('firestore.rules file contains all RBAC and Eight Pillars primitives', () =
   assert.match(RULES_TEXT, /christiansuico678@gmail\.com/);
   assert.match(RULES_TEXT, /isValidAdminRecord/);
   assert.match(RULES_TEXT, /isValidPrimaryAdminConfig/);
+  assert.match(RULES_TEXT, /isValidEmployeeSection/);
   assert.match(RULES_TEXT, /isValidEmployeeCard/);
   assert.match(RULES_TEXT, /isValidLeaveEntryRecord/);
   assert.match(RULES_TEXT, /isSafeProfilePhotoUrl/);
@@ -680,8 +689,16 @@ test('Dirty Dozen 6-12: Read-only self-view isolation, mutation blocking, ghost 
     'PERMISSION_DENIED',
   );
 
-  // Positive control: co-admin creates employee and entry
-  assert.equal(evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', validEmployee), 'ALLOW');
+  // Positive control: co-admin creates employee with valid section and entry
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', { ...validEmployee, section: 'BSM' }),
+    'ALLOW',
+  );
+  // Blocked: invalid section code outside ['','AGS','BSM','FIN','FM','OBM','QA']
+  assert.equal(
+    evaluateEmployeeWrite(coAdminAuth, 'create', adminsDb, 'emp-1', { ...validEmployee, section: 'OTHER' }),
+    'PERMISSION_DENIED',
+  );
   assert.equal(
     evaluateLeaveEntryCreate(
       coAdminAuth,
@@ -708,7 +725,7 @@ test('Dirty Dozen 6-12: Read-only self-view isolation, mutation blocking, ghost 
   );
 });
 
-test('Self-service profile edits: admins and read-only employees can update own photo and contact safely', () => {
+test('Self-service profile edits: admins and read-only employees can update own displayName, photo, and contact safely', () => {
   const empAuth: AuthContext = { uid: 'uid-emp-1', email: 'juan@gmail.com', emailVerified: true };
   const otherAuth: AuthContext = { uid: 'uid-other', email: 'ana@gmail.com', emailVerified: true };
   const unverifiedAuth: AuthContext = { uid: 'uid-emp-1', email: 'juan@gmail.com', emailVerified: false };
@@ -722,15 +739,26 @@ test('Self-service profile edits: admins and read-only employees can update own 
     lastLoginAt: '2026-12-08T00:00:00Z',
   };
 
-  // Positive: verified owner updates customPhotoURL & contactNumber with server timestamp
+  // Positive: verified owner updates displayName, customPhotoURL & contactNumber with server timestamp
   assert.equal(
     evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
       ...existingUserDoc,
+      displayName: 'Juan M. Dela Cruz',
       customPhotoURL: 'data:image/jpeg;base64,AAAA',
       contactNumber: '+63 917 123 4567',
       updatedAt: REQUEST_TIME,
     }),
     'ALLOW',
+  );
+
+  // Blocked: empty displayName
+  assert.equal(
+    evaluateUserProfileUpdate(empAuth, 'uid-emp-1', existingUserDoc, {
+      ...existingUserDoc,
+      displayName: '',
+      updatedAt: REQUEST_TIME,
+    }),
+    'PERMISSION_DENIED',
   );
 
   // Blocked: cross-user update

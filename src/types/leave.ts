@@ -13,6 +13,10 @@ export interface LeaveEntry {
   createdAt: string;
 }
 
+export type EmployeeSectionCode = '' | 'AGS' | 'BSM' | 'FIN' | 'FM' | 'OBM' | 'QA';
+
+export type ActiveView = 'dashboard' | 'card' | 'employees';
+
 export interface Employee {
   id: string;
   cardNumber: string;
@@ -23,6 +27,7 @@ export interface Employee {
   civilStatus: string;
   entranceToDuty: string;
   directorateOffice: string;
+  section?: EmployeeSectionCode;
   initialVlBalance: number;
   initialSlBalance: number;
   entries: LeaveEntry[];
@@ -54,6 +59,7 @@ export interface EmployeeFormInput {
   civilStatus: string;
   entranceToDuty: string;
   directorateOffice: string;
+  section?: EmployeeSectionCode;
   initialVlBalance: string;
   initialSlBalance: string;
 }

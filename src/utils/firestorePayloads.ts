@@ -1,6 +1,7 @@
 import type {
   AdminRecord,
   Employee,
+  EmployeeSectionCode,
   LeaveEntry,
   UserAccessRole,
   UserProfile,
@@ -12,6 +13,7 @@ import {
   normalizeContactNumber,
   sanitizeAvatarUrl,
 } from './profileHelpers';
+import { normalizeSectionCode } from './sections';
 
 export const PRIMARY_ADMIN_EMAIL = 'christiansuico678@gmail.com';
 export const ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
@@ -58,6 +60,7 @@ export interface EmployeeInputPayload {
   civilStatus: string;
   entranceToDuty: string;
   directorateOffice: string;
+  section?: EmployeeSectionCode;
   initialVlBalance: number;
   initialSlBalance: number;
 }
@@ -165,6 +168,7 @@ export function buildUserAccountFields(input: {
 }
 
 export function buildUserProfileUpdateFields(input: {
+  displayName?: string | null;
   customPhotoURL?: string | null;
   contactNumber?: string | null;
 }) {
@@ -176,8 +180,13 @@ export function buildUserProfileUpdateFields(input: {
   const safeContact = /^[0-9+()\-\s]*$/.test(rawContact)
     ? rawContact.slice(0, BLUEPRINT_LIMITS.user.contactNumberMax)
     : '';
+  const trimmedDisplayName = clampBoundedString(
+    input.displayName,
+    BLUEPRINT_LIMITS.user.displayNameMax,
+  );
 
   return {
+    ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
     customPhotoURL: safePhoto,
     contactNumber: safeContact,
   };
@@ -269,6 +278,11 @@ export function buildEmployeeUpdateFields(adminUid: string, data: EmployeeInputP
     clampBoundedString(data.position, BLUEPRINT_LIMITS.employee.positionMax) || 'Staff';
   const rawEmail = normalizeEmail(data.employeeEmail);
   const employeeEmail = rawEmail && EMAIL_PATTERN.test(rawEmail) ? rawEmail : '';
+  const directorateOffice = clampBoundedString(
+    data.directorateOffice,
+    BLUEPRINT_LIMITS.employee.directorateOfficeMax,
+  );
+  const section = normalizeSectionCode(data.section, directorateOffice);
 
   return {
     cardNumber: clampBoundedString(data.cardNumber, BLUEPRINT_LIMITS.employee.cardNumberMax),
@@ -284,10 +298,8 @@ export function buildEmployeeUpdateFields(adminUid: string, data: EmployeeInputP
       data.entranceToDuty,
       BLUEPRINT_LIMITS.employee.entranceToDutyMax,
     ),
-    directorateOffice: clampBoundedString(
-      data.directorateOffice,
-      BLUEPRINT_LIMITS.employee.directorateOfficeMax,
-    ),
+    directorateOffice,
+    section,
     initialVlBalance: clampNonNegativeLeaveNumber(data.initialVlBalance),
     initialSlBalance: clampNonNegativeLeaveNumber(data.initialSlBalance),
     updatedByUid: sanitizeFirestoreId(adminUid, 'admin'),
@@ -427,6 +439,12 @@ export function mapStoredDocsToEmployees(
       createdAt: toIsoString(entryData.createdAt),
     }));
 
+    const directorateOffice = String(data.directorateOffice ?? '');
+    const section = normalizeSectionCode(
+      typeof data.section === 'string' ? data.section : '',
+      directorateOffice,
+    );
+
     return {
       id,
       cardNumber: String(data.cardNumber ?? ''),
@@ -438,7 +456,8 @@ export function mapStoredDocsToEmployees(
       employmentStatus: String(data.employmentStatus ?? ''),
       civilStatus: String(data.civilStatus ?? ''),
       entranceToDuty: String(data.entranceToDuty ?? ''),
-      directorateOffice: String(data.directorateOffice ?? ''),
+      directorateOffice,
+      section,
       initialVlBalance: clampNonNegativeLeaveNumber(Number(data.initialVlBalance ?? 0)),
       initialSlBalance: clampNonNegativeLeaveNumber(Number(data.initialSlBalance ?? 0)),
       entries: sortLeaveEntriesChronologically(entries),

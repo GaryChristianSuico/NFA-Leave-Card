@@ -240,6 +240,12 @@
           "maxLength": 120,
           "description": "Assigned directorate or regional/provincial office."
         },
+        "section": {
+          "type": "string",
+          "enum": ["", "AGS", "BSM", "FIN", "FM", "OBM", "QA"],
+          "maxLength": 10,
+          "description": "Optional branch section code (AGS, BSM, FIN, FM, OBM, QA)."
+        },
         "initialVlBalance": {
           "type": "number",
           "description": "Opening Vacation Leave balance brought forward."

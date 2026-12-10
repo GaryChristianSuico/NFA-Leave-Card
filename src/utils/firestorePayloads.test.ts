@@ -234,7 +234,7 @@ test('buildUserProfileUpdateFields and mapStoredUserAccount sanitize customPhoto
   assert.equal(dirFields.contactNumber, '+63 917 555 1234');
 });
 
-test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeEmail, and protects createdByUid', () => {
+test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeEmail and section, and protects createdByUid', () => {
   const fields = buildEmployeeCreateFields('admin-1', {
     cardNumber: '1'.repeat(100),
     name: 'A'.repeat(250),
@@ -244,6 +244,7 @@ test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeE
     civilStatus: 'Single',
     entranceToDuty: 'Jan 1, 2025',
     directorateOffice: 'NCR',
+    section: 'BSM',
     initialVlBalance: -5,
     initialSlBalance: 9999999,
   });
@@ -251,6 +252,7 @@ test('buildEmployeeCreateFields clamps overly long strings, normalizes employeeE
   assert.equal(fields.createdByUid, 'admin-1');
   assert.equal(fields.updatedByUid, 'admin-1');
   assert.equal(fields.employeeEmail, 'juan.delacruz@gmail.com');
+  assert.equal(fields.section, 'BSM');
   assert.equal(fields.cardNumber.length, BLUEPRINT_LIMITS.employee.cardNumberMax);
   assert.equal(fields.name.length, BLUEPRINT_LIMITS.employee.nameMax);
   assert.equal(fields.position.length, BLUEPRINT_LIMITS.employee.positionMax);
@@ -267,7 +269,7 @@ test('buildEmployeeUpdateFields omits createdByUid so creator audit remains immu
     employmentStatus: 'Permanent',
     civilStatus: 'Single',
     entranceToDuty: '2024-01-01',
-    directorateOffice: 'HRMD',
+    directorateOffice: 'DDN / QA',
     initialVlBalance: 10,
     initialSlBalance: 10,
   });
@@ -275,6 +277,7 @@ test('buildEmployeeUpdateFields omits createdByUid so creator audit remains immu
   assert.equal('createdByUid' in fields, false);
   assert.equal(fields.updatedByUid, 'admin-2');
   assert.equal(fields.employeeEmail, 'ana@gmail.com');
+  assert.equal(fields.section, 'QA');
 });
 
 test('buildLeaveEntryCreateFields and UpdateFields obey blueprint bounds', () => {

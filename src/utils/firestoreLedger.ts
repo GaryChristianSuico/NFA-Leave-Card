@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import { updateProfile, type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -158,6 +158,23 @@ export async function syncUserAccountOnLogin(user: User): Promise<UserProfile> {
     userPath,
   );
   const resolvedProfile = mapStoredUserAccount(user, storedData);
+  if (
+    typeof storedData.displayName === 'string' &&
+    storedData.displayName.trim() &&
+    storedData.displayName.trim() !== (user.displayName ?? '').trim()
+  ) {
+    // Keep stored custom display name if updated via Admin Settings
+    await executeFirestoreWrite(
+      updateDoc(userRef, {
+        displayName: storedData.displayName.trim(),
+        email: profileFields.email,
+        photoURL: profileFields.photoURL,
+        lastLoginAt: serverTimestamp(),
+      }),
+      OperationType.UPDATE,
+      userPath,
+    );
+  }
   await syncUserProfileDirectoryEntry(resolvedProfile);
   return resolvedProfile;
 }
@@ -244,13 +261,47 @@ export async function fetchLinkedUserProfileByEmail(
   }
 }
 
+export async function fetchProfilesForEmails(
+  emails: string[],
+): Promise<Record<string, UserProfile | null>> {
+  const uniqueEmails = Array.from(
+    new Set(emails.map((email) => normalizeEmail(email)).filter((email) => isValidEmailAddress(email))),
+  );
+  if (uniqueEmails.length === 0) return {};
+
+  const pairs = await Promise.all(
+    uniqueEmails.map(async (email) => {
+      try {
+        const profile = await fetchLinkedUserProfileByEmail(email);
+        return [email, profile] as const;
+      } catch {
+        return [email, null] as const;
+      }
+    }),
+  );
+
+  return Object.fromEntries(pairs);
+}
+
 export async function updateUserProfileInFirestore(
   user: User,
-  input: { customPhotoURL?: string | null; contactNumber?: string | null },
+  input: {
+    displayName?: string | null;
+    customPhotoURL?: string | null;
+    contactNumber?: string | null;
+  },
 ): Promise<UserProfile> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const sanitized = buildUserProfileUpdateFields(input);
+
+  if (sanitized.displayName && sanitized.displayName !== (user.displayName ?? '').trim()) {
+    try {
+      await updateProfile(user, { displayName: sanitized.displayName });
+    } catch {
+      // Ignore Firebase Auth display name update issues offline; Firestore holds canonical profile
+    }
+  }
 
   let existingSnap = null;
   try {
@@ -264,14 +315,15 @@ export async function updateUserProfileInFirestore(
   if (!existingSnap || !existingSnap.exists()) {
     const baseFields = buildUserAccountFields({
       uid: user.uid,
-      displayName: user.displayName,
+      displayName: sanitized.displayName ?? user.displayName,
       email: user.email,
       photoURL: user.photoURL,
     });
     await executeFirestoreWrite(
       setDoc(userRef, {
         ...baseFields,
-        ...sanitized,
+        customPhotoURL: sanitized.customPhotoURL,
+        contactNumber: sanitized.contactNumber,
         createdAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
       }),
@@ -283,12 +335,17 @@ export async function updateUserProfileInFirestore(
     return createdProfile;
   }
 
+  const updatePayload: Record<string, unknown> = {
+    customPhotoURL: sanitized.customPhotoURL,
+    contactNumber: sanitized.contactNumber,
+    updatedAt: serverTimestamp(),
+  };
+  if (sanitized.displayName) {
+    updatePayload.displayName = sanitized.displayName;
+  }
+
   await executeFirestoreWrite(
-    updateDoc(userRef, {
-      customPhotoURL: sanitized.customPhotoURL,
-      contactNumber: sanitized.contactNumber,
-      updatedAt: serverTimestamp(),
-    }),
+    updateDoc(userRef, updatePayload),
     OperationType.UPDATE,
     userPath,
   );
@@ -298,6 +355,29 @@ export async function updateUserProfileInFirestore(
     ...sanitized,
   });
   await syncUserProfileDirectoryEntry(updatedProfile);
+
+  // If this user has an /admins/{emailKey} entry and changed displayName, sync it too
+  const normalizedEmail = normalizeEmail(user.email);
+  if (sanitized.displayName && isValidEmailAddress(normalizedEmail)) {
+    const adminId = emailToAdminDocId(normalizedEmail);
+    const adminRef = doc(db, 'admins', adminId);
+    try {
+      const adminSnap = await getDoc(adminRef);
+      if (adminSnap.exists()) {
+        await executeFirestoreWrite(
+          updateDoc(adminRef, {
+            displayName: sanitized.displayName,
+            updatedAt: serverTimestamp(),
+          }),
+          OperationType.UPDATE,
+          `admins/${adminId}`,
+        );
+      }
+    } catch {
+      // Non-admin or offline; safe to skip admin label sync
+    }
+  }
+
   return updatedProfile;
 }
 
@@ -780,6 +860,7 @@ export async function createEmployeeInFirestore(
     civilStatus: payload.civilStatus,
     entranceToDuty: payload.entranceToDuty,
     directorateOffice: payload.directorateOffice,
+    section: payload.section,
     initialVlBalance: payload.initialVlBalance,
     initialSlBalance: payload.initialSlBalance,
     entries: [],
@@ -813,6 +894,7 @@ export async function updateEmployeeInFirestore(
     civilStatus: payload.civilStatus,
     entranceToDuty: payload.entranceToDuty,
     directorateOffice: payload.directorateOffice,
+    section: payload.section,
     initialVlBalance: payload.initialVlBalance,
     initialSlBalance: payload.initialSlBalance,
   };
@@ -986,6 +1068,7 @@ export async function restoreSampleEmployeesInFirestore(adminUid: string): Promi
       civilStatus: empPayload.civilStatus,
       entranceToDuty: empPayload.entranceToDuty,
       directorateOffice: empPayload.directorateOffice,
+      section: empPayload.section,
       initialVlBalance: empPayload.initialVlBalance,
       initialSlBalance: empPayload.initialSlBalance,
       entries: restoredEntries,
