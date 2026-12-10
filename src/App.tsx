@@ -26,8 +26,8 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfficialLeaveCardSheet } from './components/OfficialLeaveCardSheet';
 import { PrintLeaveCardModal } from './components/PrintLeaveCardModal';
 import { ProfileModal } from './components/ProfileModal';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { RosterSummaryView } from './components/RosterSummaryView';
+import { SignOutConfirmModal } from './components/SignOutConfirmModal';
 import { UnauthorizedAccessView } from './components/UnauthorizedAccessView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type {
@@ -115,6 +115,8 @@ export default function App() {
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
 
   if (fatalError) {
     throw fatalError;
@@ -135,6 +137,8 @@ export default function App() {
         setLinkedProfilesByEmail({});
         setDbError(null);
         setVerificationStatus(null);
+        setIsSignOutModalOpen(false);
+        setIsSigningOut(false);
         setActiveView('card');
       }
     });
@@ -348,15 +352,25 @@ export default function App() {
     }
   };
 
-  const handleSignOut = async () => {
-    setIsExportModalOpen(false);
-    setIsPrintModalOpen(false);
-    setIsEmployeeModalOpen(false);
-    setIsAdminModalOpen(false);
-    setIsProfileModalOpen(false);
-    setVerificationError(null);
-    setVerificationStatus(null);
-    await signOut(auth);
+  const requestSignOut = () => {
+    setIsSignOutModalOpen(true);
+  };
+
+  const handleConfirmSignOut = async () => {
+    setIsSigningOut(true);
+    try {
+      setIsExportModalOpen(false);
+      setIsPrintModalOpen(false);
+      setIsEmployeeModalOpen(false);
+      setIsAdminModalOpen(false);
+      setIsProfileModalOpen(false);
+      setVerificationError(null);
+      setVerificationStatus(null);
+      await signOut(auth);
+      setIsSignOutModalOpen(false);
+    } finally {
+      setIsSigningOut(false);
+    }
   };
 
   const isAdmin = userRole === 'admin';
@@ -705,27 +719,45 @@ export default function App() {
 
   if (!isEmailVerified) {
     return (
-      <EmailVerificationGate
-        email={user.email ?? 'your email address'}
-        isChecking={isCheckingVerification}
-        isResending={isResendingVerification}
-        errorMessage={verificationError}
-        statusMessage={verificationStatus}
-        onCheckVerified={handleCheckEmailVerification}
-        onResendEmail={handleResendVerificationEmail}
-        onSignOut={() => void handleSignOut()}
-      />
+      <>
+        <EmailVerificationGate
+          email={user.email ?? 'your email address'}
+          isChecking={isCheckingVerification}
+          isResending={isResendingVerification}
+          errorMessage={verificationError}
+          statusMessage={verificationStatus}
+          onCheckVerified={handleCheckEmailVerification}
+          onResendEmail={handleResendVerificationEmail}
+          onSignOut={requestSignOut}
+        />
+        <SignOutConfirmModal
+          isOpen={isSignOutModalOpen}
+          userEmail={user.email}
+          isSigningOut={isSigningOut}
+          onCancel={() => setIsSignOutModalOpen(false)}
+          onConfirm={() => void handleConfirmSignOut()}
+        />
+      </>
     );
   }
 
   if (userRole === 'unauthorized' && !isDbLoading) {
     return (
-      <UnauthorizedAccessView
-        email={user.email ?? 'Unknown email'}
-        isChecking={isDbLoading}
-        onRetry={() => void loadAccountAndEmployees(user)}
-        onSignOut={() => void handleSignOut()}
-      />
+      <>
+        <UnauthorizedAccessView
+          email={user.email ?? 'Unknown email'}
+          isChecking={isDbLoading}
+          onRetry={() => void loadAccountAndEmployees(user)}
+          onSignOut={requestSignOut}
+        />
+        <SignOutConfirmModal
+          isOpen={isSignOutModalOpen}
+          userEmail={user.email}
+          isSigningOut={isSigningOut}
+          onCancel={() => setIsSignOutModalOpen(false)}
+          onConfirm={() => void handleConfirmSignOut()}
+        />
+      </>
     );
   }
 
@@ -792,7 +824,6 @@ export default function App() {
 
         {/* Zone 3: Primary Actions + Signed-in Personal Account */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <PWAInstallButton />
           {isAdmin && (
             <div className="hidden md:flex items-center gap-2 shrink-0">
               <button
@@ -859,10 +890,11 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => void handleSignOut()}
+              onClick={requestSignOut}
               aria-label="Sign out"
               title="Sign out"
-              className="inline-flex items-center justify-center gap-1 min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 px-2 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap cursor-pointer"
+              data-testid="signout-button"
+              className="inline-flex items-center justify-center gap-1 min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 px-2 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden lg:inline">Sign out</span>
@@ -1047,6 +1079,14 @@ export default function App() {
         isSaving={isSaving}
         onClose={() => setIsProfileModalOpen(false)}
         onSave={handleSaveUserProfile}
+      />
+
+      <SignOutConfirmModal
+        isOpen={isSignOutModalOpen}
+        userEmail={user.email}
+        isSigningOut={isSigningOut}
+        onCancel={() => setIsSignOutModalOpen(false)}
+        onConfirm={() => void handleConfirmSignOut()}
       />
 
       <MobileBottomNav

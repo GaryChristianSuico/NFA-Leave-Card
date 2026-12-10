@@ -19,7 +19,6 @@ import {
 } from '../utils/authHelpers';
 import { NfaLogo } from './NfaLogo';
 import { OfflineIndicator } from './OfflineIndicator';
-import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
 
@@ -107,19 +106,16 @@ export function GoogleSignInGate({
   return (
     <div className="min-h-screen bg-[#F4F6F9] flex flex-col items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <NfaLogo className="w-12 h-12 shrink-0" />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold tracking-wider text-slate-600 uppercase">
-                National Food Authority
-              </p>
-              <h1 className="text-lg font-bold text-slate-900 tracking-tight truncate">
-                NFA Leave Card
-              </h1>
-            </div>
+        <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 flex items-center gap-3.5">
+          <NfaLogo className="w-12 h-12 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold tracking-wider text-slate-600 uppercase">
+              National Food Authority
+            </p>
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight truncate">
+              NFA Leave Card
+            </h1>
           </div>
-          <PWAInstallButton />
         </div>
 
         <div className="p-6 sm:p-7 space-y-5">
